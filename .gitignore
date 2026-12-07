@@ -1,0 +1,17 @@
+/target
+# screenshots: they show the user's positions and balances
+/.shots/
+.DS_Store
+# local assistant notes and build output
+/CLAUDE.md
+/dist/
+.playwright-mcp/
+
+# dev leftovers: screenshots, logs and the icon source image
+*.log
+/shot_*.png
+/ck.png
+/cd.png
+/gongshibianjiqi.png
+/3213200000.png
+/image_*.png

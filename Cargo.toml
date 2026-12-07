@@ -1,0 +1,38 @@
+[workspace]
+members = [".", "ui"]
+default-members = [".", "ui"]
+
+[package]
+name = "depth"
+version = "0.5.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ChloePike/depth"
+
+[dependencies]
+anyhow = "1.0.104"
+base64 = "0.23.1"
+flate2 = "1.1.10"
+futures-util = { version = "0.3.34", features = ["sink"] }
+hex = "0.4.3"
+hmac = "0.13.0"
+k256 = { version = "0.14.0", features = ["ecdsa"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "gzip", "brotli", "zstd", "deflate", "socks", "system-proxy"] }
+rmp-serde = "1.3.1"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+sha3 = "0.12.0"
+tokio = { version = "1.53.2", features = ["full"] }
+yawc = { version = "0.4.2", default-features = false, features = ["rustls-aws-lc-rs", "zlib"] }
+
+# Dev builds must keep up with ~10k msg/s: optimize dependencies fully, our code lightly.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Time", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Media_Audio"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
