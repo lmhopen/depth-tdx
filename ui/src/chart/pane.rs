@@ -131,7 +131,7 @@ impl Chart {
 
     #[allow(clippy::too_many_arguments)]
     /// Returns the value range the pane was drawn with (for the crosshair), None when it drew nothing.
-    pub(super) fn draw_pane(&self, painter: &egui::Painter, p: Pane, r: Rect, bars: &[Bar], i0: usize, i1: usize, fr: &Frame, hi: usize, prem: &[Prem], opt: &std::collections::BTreeMap<i64, depth::agg::OptStat>) -> Option<(f64, f64)> {
+    pub(super) fn draw_pane(&self, painter: &egui::Painter, p: Pane, r: Rect, bars: &[Bar], i0: usize, i1: usize, fr: &Frame, hi: usize, prem: &[Prem], opt: &std::collections::BTreeMap<i64, depth::agg::OptStat>, (zoom, shift): (f32, f32)) -> Option<(f64, f64)> {
         let (vis, hb) = (&bars[i0..=i1], &bars[hi]);
         // the top 18px hold the legend, so lines never run through it
         let inner = cpane::inner(r);
@@ -146,21 +146,32 @@ impl Chart {
         };
         let line = |vals: Vec<(usize, f64)>, lo: f64, hi: f64, col: Color32, step: bool| cpane::line(painter, fr, i0, inner, vals, lo, hi, col, step);
         let range = cpane::range;
+        // a drag on the pane's value axis scales its range around the middle, a vertical drag in its body pans it
+        // (1 / 0 = auto-fit, set by `Chart::pane_zoom` / `Chart::pane_shift`)
+        let z = zoom.clamp(0.2, 5.0) as f64;
+        let sh = shift as f64;
+        let fit = |(lo, hi): (f64, f64)| {
+            let (lo, hi) = if z == 1.0 { (lo, hi) } else { let mid = (lo + hi) / 2.0; let half = (hi - lo) / 2.0 * z; (mid - half, mid + half) };
+            let d = (hi - lo) * sh;
+            (lo + d, hi + d)
+        };
         let zero_line = |lo: f64, hi: f64| cpane::zero_line(painter, r, lo, hi);
         match p {
             Pane::Vol => {
-                let max = vis.iter().map(|b| b.vol).fold(0.0, f64::max).max(1e-12);
+                // volume bars are anchored at zero, so they scale like the axis around it
+                let max = vis.iter().map(|b| b.vol).fold(0.0, f64::max).max(1e-12) * z;
+                let (lo, hi) = (max * sh, max * (1.0 + sh));
+                let yv = |v: f64| inner.bottom() - ((v - lo) / (hi - lo)) as f32 * inner.height();
                 let bw = (self.bar_w * 0.7).max(1.0);
                 for (k, b) in vis.iter().enumerate() {
                     let x = fr.x((i0 + k) as f32);
-                    let h = (b.vol / max) as f32 * inner.height();
-                    let base = inner.bottom();
+                    let y0 = yv(0.0);
                     if b.buy + b.sell > 0.0 {
-                        let hb = h * (b.buy / (b.buy + b.sell)) as f32;
-                        painter.rect_filled(Rect::from_min_max(pos2(x - bw / 2.0, base - hb), pos2(x + bw / 2.0, base)), 0, up().linear_multiply(0.6));
-                        painter.rect_filled(Rect::from_min_max(pos2(x - bw / 2.0, base - h), pos2(x + bw / 2.0, base - hb)), 0, dn().linear_multiply(0.6));
+                        let yb = yv(b.vol * b.buy / (b.buy + b.sell));
+                        painter.rect_filled(Rect::from_min_max(pos2(x - bw / 2.0, yv(b.vol)), pos2(x + bw / 2.0, yb)), 0, up().linear_multiply(0.6));
+                        painter.rect_filled(Rect::from_min_max(pos2(x - bw / 2.0, yb), pos2(x + bw / 2.0, y0)), 0, dn().linear_multiply(0.6));
                     } else {
-                        painter.rect_filled(Rect::from_min_max(pos2(x - bw / 2.0, base - h), pos2(x + bw / 2.0, base)), 0, dim());
+                        painter.rect_filled(Rect::from_min_max(pos2(x - bw / 2.0, yv(b.vol)), pos2(x + bw / 2.0, y0)), 0, dim());
                     }
                 }
                 // over every loaded bar, like the oscillators: over the visible ones the left edge had no average and
@@ -169,18 +180,18 @@ impl Chart {
                 // volume averages follow the MA toggle: off by default, the bars speak for themselves
                 for (n, col) in [(5usize, accent()), (10, dn())].into_iter().filter(|_| self.ma) {
                     let m = sma(&vols, n);
-                    line(m[i0..=i1].iter().enumerate().filter_map(|(k, v)| Some((k, (*v)?))).collect(), 0.0, max, col.linear_multiply(0.9), false);
+                    line(m[i0..=i1].iter().enumerate().filter_map(|(k, v)| Some((k, (*v)?))).collect(), lo, hi, col.linear_multiply(0.9), false);
                 }
                 lx = label(format!("{} {}", fmt_big(hb.vol), self.base_unit), fg(), lx);
                 lx = label(format!("≈{} USDT", fmt_big(hb.vol * hb.c)), mu(), lx);
                 if hb.buy + hb.sell > 0.0 { label(format!("B {} / S {}", fmt_big(hb.buy), fmt_big(hb.sell)), mu(), lx); }
-                axis(0.0, max, &fmt_big);
+                axis(lo, hi, &fmt_big);
             }
             Pane::Cvd | Pane::Oi | Pane::Ls | Pane::Basis => {
                 let get = |b: &Bar| -> Option<f64> { match p { Pane::Cvd => Some(b.cvd), Pane::Oi => b.oi, Pane::Ls => b.ls, _ => b.basis_bps } };
                 let vals: Vec<(usize, f64)> = vis.iter().enumerate().filter_map(|(k, b)| Some((k, get(b)?))).collect();
                 if vals.is_empty() { return None; }
-                let (lo, hi) = range(&vals.iter().map(|x| x.1).collect::<Vec<_>>(), p == Pane::Basis);
+                let (lo, hi) = fit(range(&vals.iter().map(|x| x.1).collect::<Vec<_>>(), p == Pane::Basis));
                 zero_line(lo, hi);
                 let col = match p { Pane::Cvd => accent(), Pane::Oi => warn(), Pane::Ls => purple(), _ => fg() };
                 line(vals, lo, hi, col, false);
@@ -195,7 +206,7 @@ impl Chart {
                 if all.is_empty() { return None; }
                 all.sort_by(f64::total_cmp);
                 let n = all.len();
-                let (lo, hi) = range(&[all[n / 50], all[(n - 1) - n / 50]], true);
+                let (lo, hi) = fit(range(&[all[n / 50], all[(n - 1) - n / 50]], true));
                 zero_line(lo, hi);
                 for l in prem {
                     let mut pts: Vec<Pos2> = vec![];
@@ -229,7 +240,7 @@ impl Chart {
                 let net = |b: &Bar| match p { Pane::Ofi => b.flow.ofi, Pane::Delta => b.buy - b.sell, _ => { let (nb, na) = b.book_net(); nb - na } };
                 let vals: Vec<f64> = vis.iter().map(net).collect();
                 let max = vals.iter().fold(0.0f64, |m, v| m.max(v.abs())).max(1e-12);
-                let (lo, hi) = (-max * 1.08, max * 1.08);
+                let (lo, hi) = fit((-max * 1.08, max * 1.08));
                 let zy = y_of(0.0, lo, hi, inner);
                 painter.hline(r.left()..=r.right(), zy, Stroke::new(1.0, super::line()));
                 let bw = (self.bar_w * 0.7).max(1.0);
@@ -250,7 +261,7 @@ impl Chart {
             Pane::Rsi => {
                 let closes: Vec<f64> = bars.iter().map(|b| b.c).collect();
                 let v = rsi(&closes, self.ind.rsi.max(1));
-                let (lo, hi_) = (0.0, 100.0);
+                let (lo, hi_) = fit((0.0, 100.0));
                 let (y70, y30) = (y_of(70.0, lo, hi_, inner), y_of(30.0, lo, hi_, inner));
                 painter.rect_filled(Rect::from_x_y_ranges(r.left()..=r.right(), y70..=y30), 0, purple().gamma_multiply(0.07));
                 for yy in [y70, y30, y_of(50.0, lo, hi_, inner)] { painter.hline(r.left()..=r.right(), yy, Stroke::new(1.0, super::line())); }
@@ -265,7 +276,7 @@ impl Chart {
                 let seen: Vec<(f64, f64, f64)> = m[i0..=i1].iter().flatten().copied().collect();
                 if seen.is_empty() { return None; }
                 let max = seen.iter().fold(0.0f64, |a, (l, s, h)| a.max(l.abs()).max(s.abs()).max(h.abs())).max(1e-12);
-                let (lo, hi_) = (-max * 1.08, max * 1.08);
+                let (lo, hi_) = fit((-max * 1.08, max * 1.08));
                 let zy = y_of(0.0, lo, hi_, inner);
                 painter.hline(r.left()..=r.right(), zy, Stroke::new(1.0, super::line()));
                 let bw = (self.bar_w * 0.7).max(1.0);
@@ -293,7 +304,7 @@ impl Chart {
                 let sett: Vec<(usize, f64)> = vis.iter().enumerate().filter_map(|(k, b)| Some((k, b.funding_settled? * 1e4))).collect();
                 let all: Vec<f64> = pred.iter().chain(sett.iter()).map(|x| x.1).collect();
                 if all.is_empty() { return None; }
-                let (lo, hi) = range(&all, true);
+                let (lo, hi) = fit(range(&all, true));
                 zero_line(lo, hi);
                 line(sett, lo, hi, warn(), true);
                 line(pred, lo, hi, accent(), false);
@@ -307,7 +318,7 @@ impl Chart {
                 let mut seen: Vec<f64> = o.plots.iter().flat_map(|p| p.vals[i0..=i1].iter().copied().filter(|v| v.is_finite())).collect();
                 for s in &o.shapes { s.values(&mut seen); }
                 if seen.is_empty() { return None; }
-                let (lo, hi) = range(&seen, o.plots.iter().any(|p| p.hist));
+                let (lo, hi) = fit(range(&seen, o.plots.iter().any(|p| p.hist)));
                 zero_line(lo, hi);
                 let zy = y_of(0.0, lo, hi, inner);
                 let bw = (self.bar_w * 0.7).max(1.0);
@@ -344,7 +355,7 @@ impl Chart {
                 let get = |b: &Bar| opt.range(b.t..b.t + ms).next_back().and_then(|(_, s)| if p == Pane::Iv { s.iv30 } else { s.rr25 }).map(|v| v * 100.0);
                 let vals: Vec<(usize, f64)> = vis.iter().enumerate().filter_map(|(k, b)| Some((k, get(b)?))).collect();
                 if vals.is_empty() { label(t("chart.opt_loading").to_string(), dim(), lx); return None; }
-                let (lo, hi) = range(&vals.iter().map(|x| x.1).collect::<Vec<_>>(), p == Pane::Skew);
+                let (lo, hi) = fit(range(&vals.iter().map(|x| x.1).collect::<Vec<_>>(), p == Pane::Skew));
                 zero_line(lo, hi);
                 let col = if p == Pane::Iv { warn() } else if get(hb).unwrap_or(0.0) >= 0.0 { up() } else { dn() };
                 line(vals, lo, hi, col, false);
@@ -362,7 +373,7 @@ impl Chart {
                 let points = |vals: &[Option<f64>]| -> Vec<(usize, f64)> { vals.iter().enumerate().filter_map(|(k, v)| Some((k, (*v)?))).collect() };
                 let (short, mkt) = (points(&short), points(&mkt));
                 if short.is_empty() && mkt.is_empty() { label(t("chart.fear_loading").to_string(), dim(), lx); return None; }
-                let (lo, hi_) = (0.0, 100.0);
+                let (lo, hi_) = fit((0.0, 100.0));
                 for y in [25.0, 50.0, 75.0] { painter.hline(r.left()..=r.right(), y_of(y, lo, hi_, inner), Stroke::new(1.0, super::line())); }
                 let hover = hi - i0;
                 let sv = short.iter().find(|(k, _)| *k == hover).map(|x| x.1);

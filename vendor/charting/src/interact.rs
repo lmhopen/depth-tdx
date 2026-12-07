@@ -76,12 +76,15 @@ pub fn price_range<K: PartialEq>(ui: &Ui, resp: &Response, main: Rect, target: (
     }
     if resp.dragged() {
         let (dy, ph) = (resp.drag_delta().y as f64, (main.height() - 54.0).max(50.0) as f64);
+        // only a drag that started on the price plot moves the price graph: one that started on a sub-pane
+        // (or the legend inset) belongs to the overlay
+        let on_main = ui.input(|i| i.pointer.press_origin()).is_some_and(|p| main.contains(p));
         if on_axis {
             // drag down stretches the range (candles shrink), up compresses it, around the middle
             let (mid, half) = ((lo + hi) / 2.0, (hi - lo) / 2.0 * (dy * 0.006).exp());
             (lo, hi) = (mid - half, mid + half);
             *y_range = Some((lo, hi));
-        } else if !editing {
+        } else if !editing && on_main {
             // dragging the plot moves the price graph vertically: the first clearly vertical move freezes the
             // auto-fitted range into a manual one, so the graph (not just the time axis) follows the pointer;
             // a mostly-horizontal pan keeps the price scale auto-fitted to the bars sliding into view

@@ -25,11 +25,15 @@ enum Act {
 }
 
 impl Template {
-    /// 组成内容: "主:三色K线  副:RSI  副:MACD".
+    /// 组成内容: "主:三色K线  副:RSI  副:MACD". A script marked `{主图}` (or run by name from the command
+    /// line) draws over the candles instead of taking a pane, so it fills the main slot: the template does
+    /// not keep a separate main-indicator field for it.
     fn content(&self) -> String {
-        let mut parts = vec![format!("{}:{}", t("tpl.main"), self.main.as_deref().unwrap_or(t("tpl.none")))];
+        let over = self.scripts.iter().find(|s| crate::script::draws_on_main(s));
+        let main = self.main.clone().or_else(|| over.cloned());
+        let mut parts = vec![format!("{}:{}", t("tpl.main"), main.as_deref().unwrap_or(t("tpl.none")))];
         for (p, on) in &self.panes { if *on { parts.push(format!("{}:{}", t("tpl.sub"), t(p.key()))); } }
-        for s in &self.scripts { parts.push(format!("{}:{}", t("tpl.sub"), s)); }
+        for s in self.scripts.iter().filter(|s| over != Some(*s)) { parts.push(format!("{}:{}", t("tpl.sub"), s)); }
         parts.join("  ")
     }
 }
@@ -69,8 +73,14 @@ impl Chart {
     /// Shows the saved layout: window count, indicators and their order come back together.
     pub(crate) fn apply_template(&mut self, i: usize) {
         let Some(tp) = self.templates.get(i) else { return };
-        let (panes, scripts, order) = (tp.panes.clone(), tp.scripts.clone(), tp.order.clone());
-        let (main, main_on) = (tp.main.clone(), tp.main_on);
+        let (panes, mut scripts, order) = (tp.panes.clone(), tp.scripts.clone(), tp.order.clone());
+        let (mut main, mut main_on) = (tp.main.clone(), tp.main_on);
+        // a `{主图}` formula a template still lists as a script draws over the candles: it comes back to the
+        // main indicator's slot, where 主图指标 and the next 另存为 see it (templates saved before that was so)
+        if let Some(over) = scripts.iter().find(|s| crate::script::draws_on_main(s)).cloned() {
+            scripts.retain(|s| *s != over);
+            if main.is_none() { (main, main_on) = (Some(over), true); }
+        }
         self.panes = panes;
         self.scripts = scripts;
         self.pane_order = order;
@@ -205,6 +215,36 @@ impl Chart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn applying_a_template_puts_an_over_the_candles_formula_back_in_the_main_slot() {
+        let Some((stem, ..)) = crate::script::tdx_list().into_iter().find(|s| s.3) else { return };
+        let mut c = Chart::default();
+        // a template saved before `{主图}` formulas took the main slot: it lists one as a script
+        c.templates.push(Template { name: "t".into(), panes: vec![], scripts: vec![stem.clone(), "gone".into()], order: vec![], main: None, main_on: false });
+        c.apply_template(0);
+        assert_eq!(c.main_ind.as_deref(), Some(stem.as_str()));
+        assert!(c.main_ind_on);
+        assert!(!c.scripts.contains(&stem), "{:?}", c.scripts);
+        assert!(c.scripts.contains(&"gone".to_string()));
+    }
+
+    #[test]
+    fn a_script_drawn_over_the_candles_fills_the_main_slot() {
+        // 线性回归通道 and friends are `{主图}` formulas: run by name from the command line they sit in
+        // `scripts` but draw over the candles, so the manager must not call them a 副图 nor say 主:无
+        let Some((stem, name, ..)) = crate::script::tdx_list().into_iter().find(|s| s.3) else { return };
+        let tp = Template { name: "t".into(), panes: vec![], scripts: vec![stem.clone()], order: vec![], main: None, main_on: false };
+        let c = tp.content();
+        assert!(c.starts_with(&format!("{}:{stem}", t("tpl.main"))), "{c}");
+        assert!(!c.contains(&format!("{}:{stem}", t("tpl.sub"))), "{c}");
+        // a script that takes a pane keeps its 副图 label, and a saved main indicator wins over both
+        let tp = Template { scripts: vec!["no-such-script".into()], main: Some("m".into()), ..tp };
+        let c = tp.content();
+        assert!(c.starts_with(&format!("{}:m", t("tpl.main"))), "{c}");
+        assert!(c.contains(&format!("{}:no-such-script", t("tpl.sub"))), "{c}");
+        let _ = name;
+    }
 
     #[test]
     fn a_template_records_the_windows_and_puts_them_back() {

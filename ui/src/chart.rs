@@ -138,6 +138,16 @@ pub struct Chart {
     /// resizing panes: the divider's index (0 = price / first pane, i = pane i-1 / pane i), pointer y at
     /// the press, and the visible panes' heights then
     #[serde(skip)] pane_drag: Option<(usize, f32, Vec<f32>)>,
+    /// 副图: each visible sub-pane's value-axis zoom from dragging its axis (1 = auto-fit), indexed like `pane_h`
+    pane_zoom: Vec<f32>,
+    /// 副图: each visible sub-pane's vertical pan, as a fraction of its range (0 = auto-fit), indexed like `pane_h`
+    pane_shift: Vec<f32>,
+    /// the sub-pane's value axis being dragged: its index, pointer y at the press, and its zoom then
+    #[serde(skip)] pane_zoom_drag: Option<(usize, f32, f32)>,
+    /// the sub-pane whose body the current drag started in: a vertical drag there moves that pane's values
+    #[serde(skip)] pane_pan: Option<usize>,
+    /// the visible sub-panes' rows last frame, for hit-testing a drag on a pane's value axis or body
+    #[serde(skip)] pane_rects: Vec<Rect>,
     bar_w: f32,
     /// drawings per base asset
     #[serde(deserialize_with = "crate::lenient_map_vec")]
@@ -304,7 +314,7 @@ impl Default for Chart {
             tf: 1, src: None, heat: true, liqmap: false, liq: LiqCache::default(), view: charting::Chart::default(), reset_req: false, auto_req: false, bar_w: 7.0, cache: HeatCache::default(), walls_at: Default::default(),
             drawings: Default::default(), tool: None, pending: vec![], hot: None, drag: None, committed: None, undo: vec![], redo: vec![], menu: None, replay: None, alert_px: Default::default(), fired: vec![], toast: None, multi: false, sym: String::new(), pick: false, pick_rect: Rect::NOTHING, line_hot: None, line_drag: None, pending_move: None, actions: vec![], confirm: true, trading: false, equity: None, amends: false, skin: false, risk_pct: 1.0, layout: "1".into(), layout_req: None, scripts: vec![], script_out: vec![], main_ind: None, main_ind_on: true, overlay_tmp: vec![], ind_params: Default::default(), main_out: None, overlay_out: vec![], ind_pick: None, ind_win: None, pane_menu: None, pane_list: vec![], pane_order: vec![], pane_count_req: None, panic_line: vec![], panic_key: (0, 0), fng_hist: vec![], templates: vec![], tpl_win: false, tpl_save: false, tpl_rename: None, tpl_sel: None, tpl_name: String::new(), ind: Ind::default(), hide: false, alert_sound: "depth:chime".into(), ma: false, mas: default_mas(), magnet: true, sr: true, walls: true, mark: true, breakouts: true, vwap: true, bb: false, fp: false, fp_style: 0, whales: false, fills_on: true, algos: true, whale_usd: 100_000.0, cone: false, poly: false, odds: vec![], mark_ex: None, style: 2, lines: vec![], wants_options: false, fills: vec![], base_unit: String::new(), scale: Scale::Linear,
             panes: vec![(Pane::Vol, true), (Pane::Cvd, true), (Pane::Oi, true), (Pane::Funding, false), (Pane::Basis, false), (Pane::Ls, false), (Pane::Premium, false), (Pane::Ofi, false), (Pane::BookFlow, false), (Pane::Rsi, false), (Pane::Macd, false), (Pane::Delta, false), (Pane::Iv, false), (Pane::Skew, false), (Pane::Fear, false)],
-            pane_h: vec![], pane_tops: vec![], pane_drag: None,
+            pane_h: vec![], pane_tops: vec![], pane_drag: None, pane_zoom: vec![], pane_shift: vec![], pane_zoom_drag: None, pane_pan: None, pane_rects: vec![],
         }
     }
 }
@@ -406,8 +416,8 @@ struct Ov<'a> {
     fp_text: bool, mas: Vec<(Vec<Option<f64>>, MaLine)>, lmax: f64,
     /// hovered bar (else the newest), the premium pane's lines, each pane's value range (for the crosshair)
     hi_idx: usize, prem: Vec<pane::Prem>, ranges: Vec<(Rect, Option<(f64, f64)>)>,
-    /// the pane rows' top edges this frame, for the divider hit-test next frame
-    tops: Vec<f32>,
+    /// the pane rows' top edges and rows this frame, for the divider and value-axis hit-tests next frame
+    tops: Vec<f32>, rects: Vec<Rect>,
     /// the replay bar is drawn after the widget (it needs `&mut Ui`): plot, bar axis, hovered bar's time
     replay_at: Option<(Rect, Frame, Option<i64>)>,
 }
@@ -493,6 +503,7 @@ impl charting::Overlay for Ov<'_> {
 
     fn pane(&mut self, id: u32, p: &mut charting::PaneFrame) {
         self.tops.push(p.rect.top());
+        self.rects.push(p.rect);
         let Some(&pn) = self.panes.get(id as usize) else { return };
         // 副图指标: a right-click opens the pane's own menu (it edits this indicator, not the candles')
         if p.response.secondary_clicked() {
@@ -503,7 +514,9 @@ impl charting::Overlay for Ov<'_> {
                 self.ch.menu = None;
             }
         }
-        p.range = self.ch.draw_pane(&p.painter, pn, p.rect, self.d.bars, p.i0, p.i1, &p.axis, self.hi_idx, &self.prem, &self.d.a.opt_min);
+        let zoom = self.ch.pane_zoom.get(id as usize).copied().unwrap_or(1.0);
+        let shift = self.ch.pane_shift.get(id as usize).copied().unwrap_or(0.0);
+        p.range = self.ch.draw_pane(&p.painter, pn, p.rect, self.d.bars, p.i0, p.i1, &p.axis, self.hi_idx, &self.prem, &self.d.a.opt_min, (zoom, shift));
         self.ranges.push((p.rect, p.range));
     }
 
@@ -511,6 +524,7 @@ impl charting::Overlay for Ov<'_> {
     /// on the price axis, and no account line while a drawing tool is armed (panning stays on: placing is click-only).
     fn claims_drag(&mut self, pos: Pos2, on_axis: bool) -> bool {
         let ch = &mut *self.ch;
+        ch.pane_pan = None;
         // a divider between the plot and the panes (or between two panes) resizes them instead of panning
         if !on_axis && let Some(i) = ch.pane_tops.iter().position(|t| (pos.y - *t).abs() <= 4.0) {
             ch.line_drag = None;
@@ -518,6 +532,17 @@ impl charting::Overlay for Ov<'_> {
             let h = (0..ch.pane_tops.len()).map(|k| ch.pane_h.get(k).copied().unwrap_or(SUB_H)).collect();
             ch.pane_drag = Some((i, pos.y, h));
             return true;
+        }
+        // a drag on a sub-pane's value axis (the numbers right of it) scales that pane's range, like the price axis
+        if !on_axis && let Some(i) = ch.pane_rects.iter().position(|r| pos.x > r.right() && r.y_range().contains(pos.y)) {
+            ch.line_drag = None;
+            ch.drag = None;
+            ch.pane_zoom_drag = Some((i, pos.y, ch.pane_zoom.get(i).copied().unwrap_or(1.0)));
+            return true;
+        }
+        // a drag that starts in a sub-pane's body moves that pane's values vertically (the price plot stays)
+        if !on_axis && let Some(i) = ch.pane_rects.iter().position(|r| r.contains(pos)) {
+            ch.pane_pan = Some(i);
         }
         ch.line_drag = if on_axis || ch.tool.is_some() { None } else { ch.line_hot };
         ch.drag = if on_axis || ch.line_drag.is_some() { None } else { ch.hot.filter(|h| h.1 != LOCKED) };
@@ -530,8 +555,10 @@ impl charting::Overlay for Ov<'_> {
 
 impl Chart {
     /// Shows a custom indicator of the indicators folder on this chart (a pane, or over the candles when the
-    /// formula says `{主图}`). One already shown is left as it is.
+    /// formula says `{主图}`). One already shown is left as it is. A `{主图}` formula takes the main
+    /// indicator's slot instead of a script entry, so 主图指标 and the templates see it as the main one.
     pub fn show_script(&mut self, stem: &str) {
+        if crate::script::draws_on_main(stem) { self.set_main_ind(stem); return; }
         if !self.scripts.iter().any(|s| s == stem) { self.scripts.push(stem.to_string()); }
     }
 
@@ -614,6 +641,24 @@ impl Chart {
                 }
             }
         }
+        // a vertical drag in a pane's body pans that pane's values, like a vertical drag on the price plot pans
+        // the price graph; the price plot keeps its own (the widget ignores a drag started outside it)
+        if let Some(i) = self.pane_pan {
+            let dy = ui.input(|inp| inp.pointer.delta().y);
+            if let Some(rect) = self.pane_rects.get(i).copied().filter(|_| dy != 0.0) {
+                let ih = (rect.height() - 22.0).max(10.0);
+                if self.pane_shift.len() <= i { self.pane_shift.resize(i + 1, 0.0); }
+                self.pane_shift[i] = (self.pane_shift[i] + dy / ih).clamp(-20.0, 20.0);
+            }
+        }
+        // dragging a pane's value axis zooms that pane (down stretches the range, like the price axis), kept until
+        // a double-click resets the chart
+        if let Some((i, y0, z0)) = self.pane_zoom_drag {
+            if let Some(p) = ui.input(|inp| inp.pointer.interact_pos()) {
+                if self.pane_zoom.len() <= i { self.pane_zoom.resize(i + 1, 1.0); }
+                self.pane_zoom[i] = (z0 * ((p.y - y0) * 0.006).exp()).clamp(0.2, 5.0);
+            }
+        }
         // the footprint paints its own bars (`candles`)
         let fp_on = self.fp && a.fp.get(&(self.src, smarket)).is_some_and(|f| f.bin > 0.0);
 
@@ -630,15 +675,23 @@ impl Chart {
         let auto = w.y_range.is_none();
         let bar_ms = self.tf * 60_000;
         let mut ov = Ov { ch: self, d: Data { a, market, smarket, live, loading_tf, raw: &raw, bars: &bars, base }, panes: panes.clone(), auto, taken: vec![], legend3: vec![],
-            ba: None, ba_rect: None, mark: None, mark_ax: None, fp_text: false, mas: vec![], lmax: 0.0, hi_idx: bars.len() - 1, prem: vec![], ranges: vec![], tops: vec![], replay_at: None };
+            ba: None, ba_rect: None, mark: None, mark_ax: None, fp_text: false, mas: vec![], lmax: 0.0, hi_idx: bars.len() - 1, prem: vec![], ranges: vec![], tops: vec![], rects: vec![], replay_at: None };
         let r = w.show(ui, &charting::ChartData { candles: &candles, bar_ms, key: &key }, &mut ov);
         let replay_at = ov.replay_at.take();
-        self.pane_tops = std::mem::take(&mut ov.tops);
+        let (tops, rects) = (std::mem::take(&mut ov.tops), std::mem::take(&mut ov.rects));
+        (self.pane_tops, self.pane_rects) = (tops, rects);
         self.pane_list = panes;
-        if r.response.drag_stopped() { self.pane_drag = None; }
-        // a pane divider shows the vertical-resize cursor
+        if r.response.drag_stopped() { self.pane_drag = None; self.pane_zoom_drag = None; self.pane_pan = None; }
+        // a double-click resets the view (the widget's own price range too): the panes' zoom and pan go back to auto
+        if r.response.double_clicked() {
+            self.pane_zoom.iter_mut().for_each(|z| *z = 1.0);
+            self.pane_shift.iter_mut().for_each(|s| *s = 0.0);
+        }
+        // a pane divider or value axis shows the vertical-resize cursor
         let ptr = ui.input(|i| i.pointer.interact_pos());
-        if self.pane_drag.is_some() || ptr.is_some_and(|p| self.pane_tops.iter().any(|t| (p.y - t).abs() <= 4.0)) {
+        if self.pane_drag.is_some() || self.pane_zoom_drag.is_some() || ptr.is_some_and(|p| {
+            self.pane_tops.iter().any(|t| (p.y - t).abs() <= 4.0) || self.pane_rects.iter().any(|r| p.x > r.right() && r.y_range().contains(p.y))
+        }) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
         if std::mem::take(&mut self.reset_req) { w.reset(); }
@@ -892,6 +945,48 @@ mod tests {
         assert!((ch.pane_h[0] - (SUB_H + 20.0)).abs() < 1.0, "{:?}", ch.pane_h);
         assert!((ch.pane_h[1] - (SUB_H - 20.0)).abs() < 1.0, "{:?}", ch.pane_h);
         assert_eq!(ch.view.view.right, 0.0);
+    }
+
+    #[test]
+    fn a_drag_on_a_panes_value_axis_scales_that_pane_not_the_time() {
+        let (a, ctx) = (agg(), egui::Context::default());
+        let mut ch = Chart { heat: false, ..Default::default() };
+        frames(&ctx, &mut ch, &a, vec![vec![], vec![]]);
+        let r = *ch.pane_rects.first().expect("three panes are on");
+        // the numbers sit right of the pane's row, in the price axis column
+        let (x, y) = (r.right() + 20.0, r.center().y);
+        // drag down 60: the pane's range stretches, the chart does not pan
+        frames(&ctx, &mut ch, &a, vec![vec![mv(x, y)], vec![btn(x, y, true)], vec![mv(x, y + 30.0)], vec![mv(x, y + 60.0)], vec![btn(x, y + 60.0, false)], vec![], vec![]]);
+        assert!(ch.pane_zoom[0] > 1.2, "{:?}", ch.pane_zoom);
+        assert_eq!(ch.view.view.right, 0.0, "the chart did not pan");
+        // a vertical drag in the pane's body moves that pane's values, the price graph stays
+        let (bx, by) = (r.center().x, r.center().y);
+        frames(&ctx, &mut ch, &a, vec![vec![mv(bx, by)], vec![btn(bx, by, true)], vec![mv(bx, by + 20.0)], vec![mv(bx, by + 40.0)], vec![btn(bx, by + 40.0, false)], vec![], vec![]]);
+        assert!(ch.pane_shift[0] > 0.2, "{:?}", ch.pane_shift);
+        assert!(ch.view.y_range.is_none(), "the price graph did not move");
+        // a double-click resets the view and brings the pane back to auto-fit
+        frames(&ctx, &mut ch, &a, vec![vec![mv(x, y)], vec![btn(x, y, true)], vec![btn(x, y, false)], vec![btn(x, y, true)], vec![btn(x, y, false)], vec![]]);
+        assert_eq!(ch.pane_zoom[0], 1.0);
+        assert_eq!(ch.pane_shift[0], 0.0);
+    }
+
+    #[test]
+    fn a_main_chart_formula_takes_the_main_slot_not_a_pane() {
+        // 线性回归通道 & co. say `{主图}`: run by name (the command bar's pinyin initials) they draw over
+        // the candles, i.e. they are the chart's main indicator
+        let Some((stem, ..)) = crate::script::tdx_list().into_iter().find(|s| s.3) else { return };
+        let mut ch = Chart { heat: false, ..Default::default() };
+        ch.show_script(&stem);
+        assert_eq!(ch.main_ind.as_deref(), Some(stem.as_str()));
+        assert!(ch.main_ind_on);
+        assert!(!ch.scripts.contains(&stem), "{:?}", ch.scripts);
+        // a formula that needs a pane still becomes a script
+        let pane = crate::script::tdx_list().into_iter().find(|s| !s.3).map(|s| s.0);
+        if let Some(pane) = pane {
+            ch.show_script(&pane);
+            assert!(ch.scripts.contains(&pane), "{:?}", ch.scripts);
+            assert_eq!(ch.main_ind.as_deref(), Some(stem.as_str()));
+        }
     }
 
     #[test]

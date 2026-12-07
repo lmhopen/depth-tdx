@@ -136,6 +136,15 @@ pub fn set_overlay(stem: &str, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `stem` draws over the candles (`{主图}`): it takes the main-chart slot's place on screen, so the
+/// template manager lists it as the template's main indicator.
+pub fn draws_on_main(stem: &str) -> bool {
+    ENGINE.with_borrow_mut(|e| {
+        e.scan();
+        matches!(e.scripts.get(stem).map(|s| &s.kind), Some(Ok(Kind::Tdx(t))) if t.overlay())
+    })
+}
+
 /// Script `stem` over `bars` (the chart's, oldest first); `key` names the chart's data (base, interval, source, market)
 /// so the same bars are not recomputed every frame. `params` are the tuned parameter values of a Tongdaxin
 /// formula (empty for the defaults); `key` must also change with them, or the cache would hand back the
