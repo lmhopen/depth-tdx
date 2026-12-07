@@ -1,0 +1,15 @@
+{名称: 机构量能}
+{公式名称: 机构量能
+公式类型: 技术指标公式-其他类型
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+
+X_1:=VOL/((HIGH-LOW)*2-ABS(CLOSE-OPEN));
+X_2:=IF(CLOSE>OPEN,X_1*(HIGH-LOW),IF(CLOSE<OPEN,X_1*(HIGH-OPEN+(CLOSE-LOW)),VOL/2));
+量能:X_2,VOLSTICK;
+MA35:MA(量能,35),COLORYELLOW;

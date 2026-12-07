@@ -1,0 +1,11 @@
+{名称: 涨跌幅加振幅}
+{===== 季度涨跌幅 + 振幅 =====}
+{画线方法：副图   周期：季线}
+ZF:=(C/REF(C,1)-1)*100;
+AMP:=(H-L)/REF(C,1)*100;
+
+STICKLINE(ZF>=0,0,ZF,3,0),COLOR6A4DFF;
+STICKLINE(ZF<0,0,ZF,3,0),COLOR7CD026;
+10,COLORWHITE;
+振幅:AMP,COLOR03B7FF,LINETHICK1;
+涨跌幅:ZF,COLOR6A4DFF,NODRAW;

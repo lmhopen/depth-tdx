@@ -1,0 +1,8 @@
+{参数: EQ(16,17,16); SSS(5,6,5); BDW(24,25,24); BDW2(75,77,75)}
+{名称: 波段鬼王大盘}
+VAR26:=(CLOSE-LLV(LOW,EQ))/(HHV(HIGH,EQ)-LLV(LOW,EQ))*100;
+VAR28:=SMA(VAR26,SSS,1);
+波段王:= SMA(VAR28,SSS,1);
+
+{多头买入(买开)} ENTERLONG:波段王<BDW ;
+{多头卖出(卖平)} EXITLONG:波段王>BDW2 ;

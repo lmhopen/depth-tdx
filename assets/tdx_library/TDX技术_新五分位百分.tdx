@@ -1,0 +1,27 @@
+{参数: N(0,1000,1)}
+{名称: 新五分位百分}
+{新五分位趋势}
+X_1:=9;
+X_2:=3;
+X_3:=3;
+X_4:=0.5;
+
+X_5:=(CLOSE-LLV(LOW,X_1))/(HHV(HIGH,X_1)-LLV(LOW,X_1))*100;
+X_6:=SMA(X_5,X_2,1);
+X_7:=SMA(X_6,X_3,1);
+J:(3*X_6-2*X_7)/100,NODRAW;
+
+{价格百分位-全历史版,对应原MACD百分比逻辑}
+DRAWTEXT_FIX(1,0.5,0.5,0,'只适合抄底,用季线,因为比较灵敏,太灵不适合逃顶'),COLORYELLOW;
+100,COLORWHITE;
+80,COLORMAGENTA;
+50,POINTDOT,COLORGRAY;
+20,COLORMAGENTA;
+0,COLORWHITE;
+
+
+CLOSE_PRICE:=J;
+历史最低:=CONST(LLV(CLOSE_PRICE,N));  {上市以来收盘价最低}
+历史最高:=CONST(HHV(CLOSE_PRICE,N));  {上市以来收盘价最高}
+
+价格百分位:(CLOSE_PRICE-历史最低)/(历史最高-历史最低)*100,COLORWHITE,LINETHICK1;

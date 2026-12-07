@@ -1,0 +1,7 @@
+{名称: 威廉离散量副}
+X_1:=6;
+A:CLOSE-OPEN;
+B:HIGH-LOW;
+V1:VOL*24;
+WVAD:MAX(REF(A/B*V1*X_1,1),2)=1;
+散客打板线:2332823,DOTLINE;

@@ -1,0 +1,17 @@
+{名称: 三色K线黄金选}
+T:=12;
+{T:=12;}
+TT:=3;
+N1:=0;
+高1:=REF(HHV(H,T),TT); 
+低1:=REF(LLV(L,T),TT);
+H1:=高1-(高1-低1)*0.809; 
+收盘价:=C;
+
+
+主趋势线:=EMA(EMA(C,10),10);
+主月:=DRAWNULL#MONTH;
+主周:=DRAWNULL#WEEK;
+月黄:=DRAWNULL;
+
+XG:(C<主月 AND C<主周 AND C<主趋势线 AND C<H1 AND C<月黄);

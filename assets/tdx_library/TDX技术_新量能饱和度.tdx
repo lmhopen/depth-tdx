@@ -1,0 +1,3 @@
+{名称: 新量能饱和度}
+SAT:=(AMOUNT/C)/(HHV(AMOUNT,20)/HHV(C,20));
+量能饱和度:IF(SAT>1,1,SAT)*100,COLORLIBLUE;

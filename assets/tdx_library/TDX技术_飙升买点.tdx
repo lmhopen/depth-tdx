@@ -1,0 +1,7 @@
+{名称: 飙升买点}
+{飙升买点F}
+
+量比:=V/REF(V,1);
+涨幅:=REF(C,1)/REF(C,8);
+振幅:=HHV(REF(C,1),12)/LLV(REF(C,1),12);
+BUYPOINT:量比>=2.70 AND C>REF(C,1) AND COUNT(REF(C/O>=1.095,1),8)<1 AND 振幅<=1.10 AND C/O>=1 AND 涨幅>=0.9 AND COUNT(REF(C/O>=1.04,1),8)<1 AND COUNT(REF(C/O<=0.95,1),8)<1;

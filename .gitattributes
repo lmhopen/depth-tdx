@@ -1,0 +1,3 @@
+# Formula text must reach the binary byte for byte; no CRLF rewriting.
+assets/tdx_library/*.tdx -text
+ui/src/tdx_library.rs text eol=lf

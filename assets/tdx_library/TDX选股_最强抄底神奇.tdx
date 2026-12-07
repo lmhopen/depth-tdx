@@ -1,0 +1,18 @@
+{名称: 最强抄底神奇}
+{最强抄底神奇}
+
+高:=REF(HHV(H,150),3);
+
+近期顶:=REFDATE(高,DATE);
+
+最顶:=REFDATE(近期顶,DATE);
+
+出:=最顶=H AND ((C-L)<(O-C) OR (O-L)<(C-O));
+
+低:=REF(LLV(L,150),3);
+
+近期底:=REFDATE(低,DATE);
+
+最底:=REFDATE(近期底,DATE);
+
+进:最底=L AND ((C+L)<(O+C) OR (O+L)<(C+O));

@@ -1,0 +1,4 @@
+{名称: 金爵波段选股}
+VAR1:=CROSS(C,MA(C,20));
+VAR2:=MA(C,10)<MA(C,20);
+XG:IF(VAR1 AND VAR2,1,0);

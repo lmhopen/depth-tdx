@@ -1,0 +1,19 @@
+{参数: N(-63,-62,-62); N1(1,2,1); N2(8,9,8); N3(22,23,22); N4(4,5,4)}
+{名称: 布局2}
+LC:=REF(CLOSE,N1);
+RSI5:=((SMA(MAX((CLOSE - LC),0),N2,1) / SMA(ABS((CLOSE - LC)),N2,1)) * 100);
+TTR:=SUM(MAX(MAX((HIGH - LOW),ABS((HIGH - REF(CLOSE,1)))),ABS((LOW - REF(CLOSE,1)))),10);
+HD:=(HIGH - REF(HIGH,1));
+LD:=(REF(LOW,1) - LOW);
+DMP:=SUM(IF(((HD > 0) AND (HD > LD)),HD,0),N3);
+DMM:=SUM(IF(((LD > 0) AND (LD > HD)),LD,0),N3);
+PDI:=((DMP * 100) / TTR);
+MDI:=((DMM * 100) / TTR);
+ADX:=MA(((ABS((MDI - PDI)) / (MDI + PDI)) * 100),N4);
+AV:=(RSI5 + ADX);
+
+WR10:=((100 * (HHV(HIGH,N3) - CLOSE)) / (HHV(HIGH,N3) - LLV(LOW,N3)));
+NEWVOL:=(RSI5 - WR10);
+底:(AV + NEWVOL);
+
+抄底:底<N;

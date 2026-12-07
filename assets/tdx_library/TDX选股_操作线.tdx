@@ -1,0 +1,6 @@
+{参数: CCC(10,13,10); EW(1,3,1); WWW(23,24,23)}
+{名称: 操作线}
+操作线:=(HHV(HIGH,EW)-LLV(LOW,EW))/EMA((CLOSE-LLV(LOW,EW)),WWW);
+抄底:操作线>CCC AND BARSCOUNT(C)>250;
+
+{胜率:96.63,NODRAW;};

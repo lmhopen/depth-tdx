@@ -1,0 +1,34 @@
+{名称: JZZ超级赛道}
+{公式名称: JZZ超级赛道
+公式描述:
+无参数
+公式类型: 技术指标公式-未知
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:无
+公式源码:}
+X_1:=EMA(CLOSE,2);
+X_2:=EMA(CLOSE,5);
+X_3:=EMA(CLOSE,13);
+X_4:=EMA(CLOSE,30);
+X_5:=X_2>=REF(X_2,1);
+X_6:=MAX(MAX(X_2,X_3),X_4);
+X_7:=MIN(MIN(X_2,X_3),X_4);
+X_8:=X_6<CLOSE AND OPEN<X_7 AND X_5 AND X_1>REF(X_1,1);
+X_9:=IF(X_8,1,0);
+X_10:=MA(CLOSE,5);
+X_11:=ATAN((X_10/REF(X_10,1)-1)*100)*180/3.1416;
+X_12:=SMA(EMA((X_10-REF(X_10,1))/REF(X_10,1),3)*100,3,1);
+X_13:=EMA(X_12-REF(X_12,1),3);
+X_14:=MA(CLOSE,10);
+X_15:=MA(CLOSE,30);
+X_16:=(CLOSE-X_15)/X_15*100;
+X_17:=FILTER(COUNT(CROSS(X_11,30),5)>=1 AND X_10>REF(X_10,1) AND X_16>REF(X_16,1) AND X_14>REF(X_14,1) AND X_13>REF(X_13,1) AND X_12>REF(X_12,1),10);
+强风口:X_9 OR X_17;
+预测风口:X_9=1;
+超强风口:X_17=1;

@@ -1,0 +1,4 @@
+{名称: 上穿轴就涨副}
+涨:100*(CLOSE-REF(CLOSE,21))/REF(CLOSE,21);
+涨,COLORRED;
+轴:0;

@@ -1,0 +1,17 @@
+{名称: 出现红柱选股}
+X_1:=ISLASTBAR;
+X_2:=EMA(WINNER(CLOSE)*70,3);
+X_3:=EMA((WINNER(CLOSE*1.1)-WINNER(CLOSE*0.9))*80,3);
+X_4:=X_3/(X_2+X_3)*100;
+X_5:=X_2/(X_2+X_3)*100;
+X_6:=IF(X_5-REF(X_5,1)>X_4-REF(X_4,1),1,0);
+X_7:=MA(X_2+X_3,13);
+X_8:=X_1 AND X_7>REF(X_7,1) AND X_6=1;
+X_9:=MA(WINNER(CLOSE*0.9)*100*CLOSE,3);
+X_10:=IF(X_9>10,X_9,0)/2;
+X_11:=MA(WINNER(CLOSE*1.1)*100*CLOSE,3);
+X_12:=IF(X_11>70,X_11,0)/2;
+筹码峰:=(X_12-X_10)/X_10;
+筹码分界:=0-(X_10-X_12)/X_12*CLOSE;
+异动:=筹码峰<筹码分界;
+选股:CROSS(异动,0.5);

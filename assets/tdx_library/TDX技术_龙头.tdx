@@ -1,0 +1,32 @@
+{名称: 龙头}
+{公式名称: 龙头启动
+公式描述: 龙头+龙抬头
+无参数
+公式类型: 技术指标公式-其他类型
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:无
+公式源码:}
+X_1:=IF(CLOSE>REF(CLOSE,1),88,0);
+X_2:=IF(CLOSE/REF(CLOSE,1)>1.05 AND HIGH/CLOSE<1.01 AND X_1>0,91,0);
+龙头:DATE<1971230 AND FILTER(X_2>90,45)=1,COLORRED;
+STICKLINE(龙头,LOW*10.93,0,3,0),COLORRED;
+X_3:=CLOSE>MA(CLOSE,20) AND CLOSE>MA(CLOSE,60);
+X_4:=MA(CLOSE,20);
+X_5:=CLOSE>X_4;
+X_6:=SMA(HIGH,21,2)*1.05;
+X_7:=SMA(LOW,21,2)*0.95;
+X_8:=SMA(LOW,5,1);
+X_9:=(HIGH-CLOSE)/CLOSE*100<1;
+X_10:=CLOSE/REF(CLOSE,1)>1.03;
+X_11:=SMA(CLOSE,2,1);
+X_12:=IF(CROSS(X_11,X_8),X_6*1.05,X_8);
+X_13:=IF(CROSS(X_11,X_6),X_6*1.1,X_7);
+龙抬头:X_13>X_7 OR X_12>X_8 AND X_9 AND X_10 AND X_3 AND X_5;
+STICKLINE(龙抬头,0,100,1,0),COLORMAGENTA;
+DRAWTEXT(龙抬头,95,304),COLORMAGENTA;

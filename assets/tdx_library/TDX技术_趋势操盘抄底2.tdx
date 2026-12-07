@@ -1,0 +1,6 @@
+{参数: JJJJ(10,30,10); NM(10,15,10); QSX(1,20,1)}
+{名称: 趋势操盘抄底2}
+VAR4:=((C-LLV(L,JJJJ))/(HHV(H,JJJJ)-LLV(L,JJJJ)))*100;
+VAR5:=SMA(VAR4,NM,8);
+趋势线:=CEILING(SMA(VAR5,NM,8));
+抄底:趋势线<QSX;

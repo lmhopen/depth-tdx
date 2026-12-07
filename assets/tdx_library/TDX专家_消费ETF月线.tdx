@@ -1,0 +1,15 @@
+{参数: CCC(2,3,2); EW(18,19,18); WWW(13,14,13); DDD(1,2,1)}
+{名称: 消费ETF月线}
+操作线:=(HHV(HIGH,EW)-LLV(LOW,EW))/EMA((CLOSE-LLV(LOW,EW)),WWW);
+
+{
+AA:=(O+H+L+C)/4;
+A1:=HHV(AA,15);
+A2:=LLV(AA,15);
+A3:=A1-A2;
+A4:=EMA((AA-A2)/A3,2)*100;
+}
+
+{胜率:88.89,收益:52.19 NODRAW;}
+{多头买入(买开)} ENTERLONG:操作线>CCC ;
+{多头卖出(卖平)} EXITLONG: 操作线<DDD;

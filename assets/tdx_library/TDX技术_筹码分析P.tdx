@@ -1,0 +1,24 @@
+{名称: 筹码分析P}
+{公式名称: 筹码分析_
+公式类型: 技术指标公式-其他类型
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+
+散筹:EMA((WINNER(CLOSE*1.05)-WINNER(CLOSE*0.95))*80,5),COLORGREEN;
+庄筹:EMA(WINNER(CLOSE)*80,5),COLORMAGENTA;
+锁筹:IF(庄筹>散筹,庄筹,0),POINTDOT,COLORRED;
+X_1:=FILTER(庄筹<15 AND 庄筹>REF(庄筹,1),5)*15;
+{
+DRAWICON(FILTER(庄筹<15 AND 庄筹>REF(庄筹,1),5),12,26);
+}
+STICKLINE(庄筹<散筹 AND 散筹<60,散筹,55,2,0),COLORGREEN;
+STICKLINE(庄筹>散筹,散筹,庄筹,2,0),COLORRED;
+STICKLINE(庄筹<散筹,庄筹,0,2,0),COLORMAGENTA;
+{
+STICKLINE(X_1,0,15,2,0),COLORWHITE;
+};

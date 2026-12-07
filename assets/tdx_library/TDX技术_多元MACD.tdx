@@ -1,0 +1,26 @@
+{参数: N(1,100,1); NM(1,100,1); LH(1,100,1); MN(1,100,1)}
+{名称: 多元MACD}
+DIFF:EMA(CLOSE,12)-EMA(CLOSE,26),LINETHICK2;
+
+DEA:EMA(DIFF,9),LINETHICK2;
+
+MACD:(DIFF-DEA)*2, COLORSTICK;
+
+DRAWBAND(DIFF,RGB(224,224,224),DEA,RGB(255,255,96));{60F}
+
+F60:EMA(CLOSE,12/2)-EMA(CLOSE,26/2),COLORCYAN;
+
+A60:EMA(F60,9/2);
+
+DRAWBAND(F60,RGB(0,224,224),A60,RGB(255,96,96));{30F}
+
+F30:(EMA(CLOSE,12/4)-EMA(CLOSE,26/4)),COLORGREEN;
+
+A30:(EMA(F30,9/4));
+
+DRAWBAND(F30,RGB(0,224,0),A30,RGB(255,96,255));{15F};
+DRAWTEXT_FIX(1,0.01,0.01,0,'大绿或长线跌的深时,最好不要进场,因为这代表极弱,趋势要下行');
+DRAWTEXT_FIX(1,0.01,0.14,0,'君子不立危墙之下,等出现小绿翻红,长线变浅,趋势走好,再进场,线比柱跌的还深说明是大弱势');
+DRAWTEXT_FIX(1,0.01,0.64,0,'越是长线0轴以上,阴阳控盘划线主图出现抄底信号,越可以进场.');
+
+DRAWTEXT_FIX(1,0.01,0.84,0,'长线比柱跌的还深说明是大弱势,不要进场,长线比柱跌的浅,底位接近0轴,说明是横盘或强势,可以进场.');

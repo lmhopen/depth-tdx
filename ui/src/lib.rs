@@ -22,6 +22,7 @@ mod native;
 mod hunter;
 mod script;
 mod tdx;
+mod tdx_library;
 mod formula;
 mod formula_edit;
 

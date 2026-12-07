@@ -1,0 +1,8 @@
+{名称: 高低带加均线}
+{===== 季线：收盘 / 高低带 / 10季均线 =====}
+{周期：季线    画线方法：主图指标}
+DRAWBAND(H,RGB(8,40,54),L,RGB(8,40,54));
+
+
+季线收盘:C,COLORRED,LINETHICK1;
+MA10季:MA(C,8),COLORWHITE,LINETHICK1;

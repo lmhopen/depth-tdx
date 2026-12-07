@@ -1,0 +1,12 @@
+{参数: ZS(-93,-92,-92); SQW(28,29,28); EL(28,29,28); SW(17,18,17); E1(42,43,42); DING(-50,-49,-49)}
+{名称: 盯庄新亚制程}
+{盯庄跟庄}
+VAR5:=3*SMA((OPEN-LLV(LOW,SQW))/(HHV(HIGH, SQW)-LLV(LOW,SQW))*100, EL, 1)-2*SMA(SMA((OPEN-LLV(LOW,SQW))/(HHV(HIGH,SQW)-LLV(LOW,SQW))*100, EL, 1), SW, 1);
+VAR6:=100-VAR5;
+走势:=FORCAST(-1*VAR6,E1);
+
+
+
+
+{多头买入(买开)} ENTERLONG:走势<ZS;
+{多头卖出(卖平)} EXITLONG: 走势>DING;

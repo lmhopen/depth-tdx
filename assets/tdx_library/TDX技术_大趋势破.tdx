@@ -1,0 +1,20 @@
+{名称: 大趋势破}
+{公式名称: 大趋势
+公式描述: 
+无参数
+公式类型: 技术指标公式-其他类型
+画线方法: 主图叠加
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:无
+公式源码:}
+H1:EMA(CLOSE,6),LINETHICK2;
+H2:EMA(H1,18),LINETHICK2;
+DRAWBAND(H1,RGB(120,0,0),H2,RGB(0,120,120));
+H3:EMA(CLOSE,108),COLORCYAN,LINETHICK2;
+DRAWKLINE(HIGH,OPEN,LOW,CLOSE);
+DRAWTEXT_FIX(CURRBARSCOUNT=1,0.3,0.03,0,3),COLORYELLOW;

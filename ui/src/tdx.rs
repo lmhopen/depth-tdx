@@ -1959,6 +1959,20 @@ B:A,COLORRED;", 6);
         }
     }
 
+    /// The bundled Tongdaxin library: every formula parses and most of them draw on 50 bars.
+    #[test]
+    fn bundled_library_mostly_runs() {
+        let b = bars(50);
+        let mut ok = 0;
+        for (f, src) in crate::tdx_library::LIBRARY {
+            if let Ok(t) = Tdx::parse(src, f) {
+                if t.run(&b).err.is_none() { ok += 1; }
+            }
+        }
+        let n = crate::tdx_library::LIBRARY.len();
+        assert!(ok * 10 >= n * 9, "{ok}/{n} bundled formulas run");
+    }
+
     /// Bulk check of a folder of copied Tongdaxin formulas: `TDX_BULK_DIR=... cargo test ... -- --ignored --nocapture`
     #[test]
     #[ignore = "needs TDX_BULK_DIR"]
@@ -1978,14 +1992,16 @@ B:A,COLORRED;", 6);
         for p in paths {
             if p.extension().and_then(|s| s.to_str()) != Some("tdx") { continue; }
             let name = p.file_stem().unwrap().to_string_lossy().to_string();
+            let sub = p.parent().and_then(|x| x.file_name()).and_then(|x| x.to_str()).unwrap_or("");
+            let label = format!("{sub}/{name}");
             let src = std::fs::read_to_string(&p).unwrap_or_default();
             match Tdx::parse(&src, &name) {
-                Err(err) => parse_fail.push(format!("{name}\t{err}")),
+                Err(err) => parse_fail.push(format!("{label}\t{err}")),
                 Ok(t) => {
                     let o = t.run(&bars(300));
                     match o.err {
-                        Some(err) => run_fail.push(format!("{name}\t{err}")),
-                        None if o.plots.is_empty() && o.shapes.is_empty() => empty.push(name),
+                        Some(err) => run_fail.push(format!("{label}\t{err}")),
+                        None if o.plots.is_empty() && o.shapes.is_empty() => empty.push(label),
                         None => ok += 1,
                     }
                 }

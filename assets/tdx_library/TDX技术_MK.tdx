@@ -1,0 +1,5 @@
+{名称: MK}
+明Y:REF(EMA(H,5)+EMA((H-L),5),1);
+明D:REF(EMA(H,5),1);
+明Z:REF((C*3+H*2+L*2+O)/8,1);
+明K:REF(EMA(L,5),1);

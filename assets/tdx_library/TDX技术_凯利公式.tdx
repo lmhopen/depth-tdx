@@ -1,0 +1,9 @@
+{参数: N(1,100,1); M(1,1000,1); LL(0,10,1); P(0,10,1)}
+{名称: 凯利公式}
+开多:CROSS(MA(C,5),MA(C,20)),COLORRED;
+开空:CROSS(MA(C,20),MA(C,5)),COLORGREEN;
+信号次数:COUNT(开多,M),NODRAW;
+N日涨到P点卖出:HHV(H,N)>REF(C,N)*P AND REF(CROSS(开多,0.8),N);
+成功次数:COUNT(N日涨到P点卖出,M),NODRAW;
+成功率%:成功次数/信号次数*100,COLORWHITE,NODRAW;
+仓位:IF(开多,成功率%/100-(1-成功率%/100)*(LL)/(P-1),0),COLORYELLOW;

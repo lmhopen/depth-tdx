@@ -1,0 +1,18 @@
+{参数: EQ(60,61,60); SSS(8,9,8); BDW(27,28,27); BDW2(1,200,1); LONG(1,50,1); SHORT(1,100,1); NNNN(-100,-1,-1); NM(1,100,1)}
+{名称: 鬼王和MACD}
+{波段鬼王金叉}
+VAR26:=(CLOSE-LLV(LOW,EQ))/(HHV(HIGH,EQ)-LLV(LOW,EQ))*100;
+VAR28:=SMA(VAR26,SSS,1);
+波段王:= SMA(VAR28,SSS,1);
+
+{MACD专家上证}
+DIF:=EMA(CLOSE,SHORT)-EMA(CLOSE,LONG);
+DEA:=EMA(DIF,6);
+MACD:=(DIF-DEA)*2;
+
+{胜率:93.33,收益率:57.81}
+
+{多头买入(买开)} ENTERLONG:波段王<BDW OR DIF<NNNN ;
+{多头卖出(卖平)} EXITLONG:波段王>BDW2 OR DIF>NM ;
+
+{参数值已经修改的面目全非,想看大盘得重新校对};

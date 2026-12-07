@@ -1,0 +1,13 @@
+{参数: 短周期(1,200,1); 长周期(1,200,1); 平滑周期(1,100,1); 极值周期(1,500,1); 显示标线(0,1,1)}
+{名称: 回马倚天剑}
+X_1:=EMA(VOL,短周期)/10000;
+X_2:=EMA(VOL,长周期)/10000;
+X_3:=X_1-X_2;
+量能值:(X_3-MA(X_3,平滑周期))*10,NODRAW,COLORRED;
+STICKLINE(量能值>0,0,量能值,2,1),COLORRED;
+STICKLINE(量能值<0,0,量能值,2,1),COLORLIBLUE;
+STICKLINE(量能值>0 AND 量能值<REF(量能值,1),0,量能值,2,1),COLORRED;
+STICKLINE(量能值>0 AND 量能值>REF(HHV(量能值,极值周期),1),0,量能值,2,0),COLORMAGENTA;
+STICKLINE(量能值<0 AND 量能值<REF(LLV(量能值,极值周期),1),0,量能值,2,0),COLORGREEN;
+极大:IF(显示标线=1,REF(LLV(量能值,极值周期),1),DRAWNULL),DOTLINE,COLORWHITE;
+极小:IF(显示标线=1,REF(HHV(量能值,极值周期),1),DRAWNULL),DOTLINE,COLORWHITE;

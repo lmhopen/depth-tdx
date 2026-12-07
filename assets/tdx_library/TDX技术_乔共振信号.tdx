@@ -1,0 +1,323 @@
+{名称: 乔共振信号}
+{区域填充}
+DRAWGBK(O>C,RGB(20,20,40),RGB(0,0,40),0,'01',0);
+
+{EXPMA价格均线}
+EXP5:=EXPMA(CLOSE,5);
+EXP12:=EXPMA(CLOSE,12);
+EXP50:=EXPMA(CLOSE,50);
+EXP250:=EXPMA(CLOSE,250);
+
+{MACD日、周、月定义}
+DIFD:=(EMA(C,12)-EMA(C,26));
+DEAD:=EMA(DIFD,9);
+DIFW:=(EMA(C,60)-EMA(C,130));
+DEAW:=EMA(DIFW,45);
+DIFM:=(EMA(C,240)-EMA(C,520));
+DEAM:=EMA(DIFM,180);
+MACD日:=(DIFD-DEAD)*2;
+MACD周:=(DIFW-DEAW)*2;
+MACD月:=(DIFM-DEAM)/2;
+短期安全:=MACD日>REF(MACD日,1) AND MACD周>REF(MACD周,1);
+短期风险:=(短期安全!=1);
+中期安全:=MACD周>REF(MACD周,1) AND MACD月>REF(MACD月,1);
+中期风险:=(中期安全!=1);
+STICKLINE(中期安全,15,-12,4,1),COLORWHITE;{中期安全区域}STICKLINE(中期安全,-12,-16,4,1),COLORWHITE;{中期安全区域}STICKLINE(中期安全,-16,-20,4,1),COLORWHITE;{中期安全区域}STICKLINE(中期安全,15,19,4,1),COLORWHITE;{中期安全区域}STICKLINE(中期安全,19,23,4,1),COLORWHITE;STICKLINE(中期安全,23,27,4,1),COLORWHITE;
+
+{中期安全前提下的MACD日能量变化}
+DRAWTEXT(ISLASTBAR=1,10.5,'      日能量');{日能量}
+日能量安全:=MACD日>REF(MACD日,1);
+STICKLINE(日能量安全,10,11,4,0),COLORMAGENTA;
+日能量风险:=MACD日<REF(MACD日,1);
+STICKLINE(日能量风险,10,11,4,0),COLORGREEN;
+
+{MACD日、周、月形态}
+DRAWTEXT(ISLASTBAR=1,8.5,'      日MACD');{MACD日}
+MACD日安全:=DIFD>DEAD AND DIFD>REF(DIFD,1) AND  DEAD>REF(DEAD,1);
+STICKLINE(MACD日安全,8,9,4,0),COLORMAGENTA;
+MACD日风险:=(MACD日安全!=1);
+STICKLINE(MACD日风险,8,9,4,0),COLORGREEN;
+DRAWTEXT(ISLASTBAR=1,2.5,'      周MACD');{MACD周}
+MACD周安全:=DIFW>DEAW AND DIFW>REF(DIFW,1) AND  DEAW>REF(DEAW,1);
+STICKLINE(MACD周安全,2,3,4,0),COLORRED;
+MACD周风险:=(MACD周安全!=1);
+STICKLINE(MACD周风险,2,3,4,0),COLORWHITE;
+DRAWTEXT(ISLASTBAR=1,-3.5,'      月MACD');{MACD月}
+MACD月安全:=DIFM>DEAM AND DIFM>REF(DIFM,1) AND  DEAM>REF(DEAM,1);
+STICKLINE(MACD月安全,-4,-3,4,0),COLORYELLOW;
+MACD月风险:=(MACD月安全!=1);
+STICKLINE(MACD月风险,-4,-3,4,0),COLORLICYAN;
+
+{引用日SKDJ 周月KDJ参数定义}
+日LOWV:=LLV(LOW,35);
+日HIGHV:=HHV(HIGH,35);
+日RSV:=EMA((CLOSE-日LOWV)/(日HIGHV-日LOWV)*100,3);
+日K:=EMA(日RSV,3);
+日D:=MA(日K,3);
+N:=9;M1:=3;M2:=3;
+周RSV:=(CLOSE-LLV(LOW,N*5))/(HHV(HIGH,N*5)-LLV(LOW,N*5))*100;
+周K:=IFF(SMA(周RSV,M1*5,1)>=90,90,SMA(周RSV,M1*5,1));
+周D:=IFF(SMA(周K,M2*5,1)>=80,80,SMA(周K,M2*5,1));
+周J:=IFF((3*周K-2*周D)>=100,100,IFF((3*周K-2*周D)<0,0,(3*周K-2*周D)));
+月RSV:=(CLOSE-LLV(LOW,N*22))/(HHV(HIGH,N*22)-LLV(LOW,N*22))*100;
+月K:=IFF(SMA(月RSV,M1*22,1)>=90,90,SMA(月RSV,M1*22,1));
+月D:=IFF(SMA(月K,M2*22,1)>=80,80,SMA(月K,M2*22,1));
+月J:=IFF((3*月K-2*月D)>=100,100,IFF((3*月K-2*月D)<0,0,(3*月K-2*月D)));
+DRAWTEXT(ISLASTBAR=1,6.5,'      日SKDJ');{日SKDJ}
+SKDJ日安全:=日K>日D AND 日K>REF(日K,1) AND 日D>REF(日D,1);
+STICKLINE(SKDJ日安全,6,7,4,0),COLORMAGENTA;
+SKDJ日风险:=(SKDJ日安全!=1);
+STICKLINE(SKDJ日风险,6,7,4,0),COLORGREEN;
+DRAWTEXT(ISLASTBAR=1,0.5,'      周KDJ');{KDJ}
+KDJ周安全:=周K>周D AND 周K>=REF(周K,1) AND 周D>=REF(周D,1) AND 周J>=REF(周J,1);
+STICKLINE(KDJ周安全,0,1,4,0),COLORRED;
+KDJ周风险:=(KDJ周安全!=1);
+STICKLINE(KDJ周风险,0,1,4,0),COLORWHITE;
+DRAWTEXT(ISLASTBAR=1,-5.5,'      月KDJ');{KDJ}
+KDJ月安全:=月K>月D AND 月K>=REF(月K,1) AND 月D>=REF(月D,1) AND 月J>=REF(月J,1);
+STICKLINE(KDJ月安全,-6,-5,4,0),COLORYELLOW;
+KDJ月风险:=(KDJ月安全!=1);
+STICKLINE(KDJ月风险,-6,-5,4,0),COLORLICYAN;
+
+{引用CCI参数定义}
+TYP:=(HIGH+LOW+CLOSE)/3;
+日CCI:=(TYP-MA(TYP,14))/(0.015*AVEDEV(TYP,14));
+CC2:=(TYP-MA(TYP,28))/(0.015*AVEDEV(TYP,28));
+周CCI:=EMA(CC2,2);
+CC3:=(TYP-MA(TYP,68))/(0.015*AVEDEV(TYP,68));
+月CCI:=EMA(CC3,2);
+DRAWTEXT(ISLASTBAR=1,4.5,'      日CCI');{CCI}
+CCI日安全:=日CCI>=100 OR (日CCI<100 AND 日CCI>REF(日CCI,1));
+STICKLINE(CCI日安全,4,5,4,0),COLORMAGENTA;
+CCI日风险:=(CCI日安全!=1);
+STICKLINE(CCI日风险,4,5,4,0),COLORGREEN;
+DRAWTEXT(ISLASTBAR=1,-1.5,'      周CCI');{CCI}
+CCI周安全:=周CCI>100 OR (周CCI<100 AND 周CCI>REF(周CCI,1));
+STICKLINE(CCI周安全,-2,-1,4,0),COLORRED;
+CCI周风险:=(CCI周安全!=1);
+STICKLINE(CCI周风险,-2,-1,4,0),COLORWHITE;
+DRAWTEXT(ISLASTBAR=1,-7.5,'      月CCI');{CCI}
+CCI月安全:=月CCI>100 OR (月CCI<100 AND 月CCI>REF(月CCI,1));
+STICKLINE(CCI月安全,-8,-7,4,0),COLORYELLOW;
+CCI月风险:=(CCI月安全!=1);
+STICKLINE(CCI月风险,-8,-7,4,0),COLORLICYAN;
+
+{周期共振趋势}
+X0:=中期安全 AND 短期安全 AND 日能量安全;
+X1:=MACD日安全;
+X2:=MACD周安全;
+X3:=MACD月安全;
+X4:=SKDJ日安全;
+X5:=KDJ周安全;
+X6:=KDJ月安全;
+X7:=CCI日安全;
+X8:=CCI周安全;
+X9:=CCI月安全;
+日周共振趋势:=X0 AND X1 AND X2 AND X4 AND X5 AND X7 AND X8;
+STICKLINE(日周共振趋势,-2,11,2,0),COLORBLUE;
+DRAWTEXT(日周共振趋势,6.5,'★'),COLORYELLOW;
+DRAWTEXT(日周共振趋势,0.5,'★'),COLORYELLOW;
+日月共振趋势:=X0 AND X1 AND X3 AND X4 AND X6 AND X7 AND X9;
+STICKLINE(日月共振趋势,-8,-3,2,0),COLORBLUE;
+STICKLINE(日月共振趋势,4,11,2,0),COLORBLUE;
+DRAWTEXT(日月共振趋势,6.5,'★'),COLORYELLOW;
+DRAWTEXT(日月共振趋势,-5.5,'★'),COLORYELLOW;
+日周月共振趋势:=X0 AND X1 AND X2 AND X3 AND X4 AND X5 AND X6 AND X7 AND X8 AND X9;
+STICKLINE(日周月共振趋势,-8,11,2,0),COLORBLUE;
+DRAWTEXT(日周月共振趋势,6.5,'★'),COLORYELLOW;
+DRAWTEXT(日周月共振趋势,0.5,'★'),COLORYELLOW;
+DRAWTEXT(日周月共振趋势,-5.5,'★'),COLORYELLOW;
+
+{支撑、前高画线}
+VAR121:=ZIG(3,6)<REF(ZIG(3,6),1) AND REF(ZIG(3,6),1)>=REF(ZIG(3,6),2) AND REF(ZIG(3,6),2)>=REF(ZIG(3,6),3);
+VAR141:=ZIG(3,22)<REF(ZIG(3,22),1) AND REF(ZIG(3,22),1)>=REF(ZIG(3,22),2) AND REF(ZIG(3,22),2)>=REF(ZIG(3,22),3);
+VAR161:=ZIG(3,51)<REF(ZIG(3,51),1) AND REF(ZIG(3,51),1)>=REF(ZIG(3,51),2) AND REF(ZIG(3,51),2)>=REF(ZIG(3,51),3);
+VAR181:=ZIG(3,72)<REF(ZIG(3,72),1) AND REF(ZIG(3,72),1)>=REF(ZIG(3,72),2) AND REF(ZIG(3,72),2)>=REF(ZIG(3,72),3);
+QD4:=(VAR121+VAR141+VAR161+VAR181),LINETHICK2;
+前高:=DRAWLINE(QD4,H,BARSLAST(QD4)>=1,REF(H,BARSLAST(QD4)),1);
+前低:=LLV(L*1,250);
+一般过峰:=(C>前高 AND REF(C,1)<前高) AND V/REF(V,1)<2 AND V/REF(V,1)>=1,NODRAW;
+缩量过峰:=(C>前高 AND REF(C,1)<前高) AND V<REF(V,1),NODRAW;
+倍量过峰:=(C>前高 AND REF(C,1)<前高) AND V/REF(V,1)>=2,NODRAW;
+
+{冰火能量峰}
+HSL:=EMA(VOL/CAPITAL,3);
+ZDL:=HHV(HSL,240);
+ZXL:=LLV(HSL,240);
+偏离值 :=(CLOSE-FORCAST(CLOSE,20))/CLOSE*100;
+主力筹码:=IF(偏离值>=0,偏离值,0);
+散户筹码:=IF(偏离值<0,-偏离值,0);
+TR1:= MAX(MAX((HIGH-LOW),ABS(REF(CLOSE,1)-HIGH)),ABS(REF(CLOSE,1)-LOW));
+ATR14:=(MA(TR1,30))/CLOSE*100;
+控盘线:=ATR14*0.8,COLORWHITE;
+浮筹:=EMA((ZDL-HSL)/HSL*XS,13);
+IF(浮筹<REF(浮筹,1),浮筹,DRAWNULL),COLORRED,LINETHICK2,NODRAW;
+IF(浮筹>REF(浮筹,1),浮筹,DRAWNULL),COLORGREEN,LINETHICK2,NODRAW;
+
+{一、高风险纯K线}
+上影线长度:=H-MAX(C,O);
+下影线长度:=(MIN(C,O)-L);
+阳线实体长度:=(CLOSE>OPEN AND MAX(C,O));
+阴线实体长度:=(CLOSE<OPEN AND MIN(C,O)-L);
+长上影K线:=上影线长度/(H-L)>=0.688 AND 上影线长度/(IFF(CLOSE>OPEN,C,DRAWNULL) OR IFF(CLOSE<OPEN,O,DRAWNULL)) >0.03;
+长下影K线:=下影线长度/(H-L)>=0.688 AND 下影线长度/L>0.03;
+下跌大阴线:=C<0.96*O OR C<=REF(C,1)*0.96 OR C>1000 AND C<=REF(C,1)*0.98;
+高开假阴线:=OPEN/REF(CLOSE,1)>1+3/100 && CLOSE/OPEN<1-6/100 AND 上影线长度/(H-L)<=0.2 AND C>REF(C,1);{高开3跌幅6}
+低开大阳线:=OPEN/REF(CLOSE,1)<1-3/100 && CLOSE/OPEN>1+6/100;{低开3涨幅6}
+小步碎阳:=(C>REF(C,1) AND C>O) AND COUNT((C>REF(C,1) AND C>O),3)=3 AND C/REF(C,3)<1.05 AND WINNER(C)>0.75;{3日内小步碎阳 涨幅不大于5,获利筹码大于75}
+阳线:=C>O;
+光头:=C=H;
+光脚:=O=L;
+涨幅:=(C-O)/O*100>=5;
+光头光脚阳线:=阳线 AND 光头 AND 光脚 AND 涨幅;
+风险K线:下跌大阴线 OR 高开假阴线 OR 长上影K线,COLORRED,NODRAW;
+
+{二、指数、行业个股前日力度的相对强弱}
+A1:=AMOUNT/VOL/100;A2:=(3*HIGH+LOW+OPEN+2*CLOSE)/7;
+A3:=SUM(AMOUNT,15)/A1/100;A4:=SUM(AMOUNT,30)/A1/100;
+B1:=DMA(A2,VOL/A3);B2:=DMA(A2,VOL/A4);
+力度:(CLOSE-B1)/B1*100,COLORRED,NODRAW;
+STICKLINE(力度>0,0,力度,3,0),,NODRAW;
+
+个股:=EMA(100*(C-LLV(L,34))/(HHV(H,34)-LLV(L,34)),3),COLORRED;
+行业:=EMA(100*(HY_INDEXC-LLV(HY_INDEXC,34))/(HHV(HY_INDEXC,34)-LLV(HY_INDEXC,34)),3),COLORYELLOW;
+大盘:=EMA(100*(INDEXC-LLV(INDEXL,34))/(HHV(INDEXH,34)-LLV(INDEXL,34)),3),COLORWHITE;
+
+相对大盘超强:=中期安全 AND 个股>大盘 AND (个股-REF(个股,1))>(大盘-REF(大盘,1));
+DRAWTEXT(相对大盘超强,25,'超强'),COLORRED;
+
+相对大盘较弱:=中期安全 AND 个股>大盘 AND (个股-REF(个股,1))<(大盘-REF(大盘,1));
+DRAWTEXT(相对大盘较弱,25,'较弱'),COLORRED;
+
+相对大盘转强:=中期安全 AND 个股<大盘 AND (个股-REF(个股,1))>(大盘-REF(大盘,1));
+DRAWTEXT(相对大盘转强,25,'转强'),COLORCYAN;
+
+相对大盘极弱:=中期安全 AND 个股<大盘 AND (个股-REF(个股,1))<(大盘-REF(大盘,1));
+DRAWTEXT(相对大盘极弱,25,'极弱'),COLORGREEN;
+
+相对行业超强:=中期安全 AND 个股>行业 AND (个股-REF(个股,1))>(行业-REF(行业,1));
+DRAWTEXT(相对行业超强,21,'超强'),COLORRED;
+
+相对行业较弱:=中期安全 AND 个股>行业 AND (个股-REF(个股,1))<(行业-REF(行业,1));
+DRAWTEXT(相对行业较弱,21,'较弱'),COLORRED;
+
+相对行业转强:=中期安全 AND 个股<行业 AND (个股-REF(个股,1))>(行业-REF(行业,1));
+DRAWTEXT(相对行业转强,21,'转强'),COLORCYAN;
+
+相对行业极弱:=中期安全 AND 个股<行业 AND (个股-REF(个股,1))<(行业-REF(行业,1));
+DRAWTEXT(相对行业极弱,21,'极弱'),COLORGREEN;
+
+力度超强:=力度>0 AND 力度>REF(力度,1) AND (力度-REF(力度,1))/REF(力度,1)*100>-200;
+DRAWTEXT(中期安全 AND 力度超强,17,'超强'),COLORRED;
+
+力度极强:=力度>0 AND 力度>REF(力度,1) AND (力度-REF(力度,1))/REF(力度,1)*100>-150 AND 力度超强!=1;
+DRAWTEXT(中期安全 AND 力度极强,17,'极强'),COLORRED;
+
+力度较强:=力度>0 AND 力度>REF(力度,1) AND (力度-REF(力度,1))/REF(力度,1)*100>0 AND 力度极强!=1 AND 力度超强!=1;
+DRAWTEXT(中期安全 AND 力度较强,17,'较强'),COLORRED;
+
+力度危险:=力度>0 AND 力度<REF(力度,1) AND (力度-REF(力度,1))/REF(力度,1)*100<-50;
+DRAWTEXT(中期安全 AND 力度危险,17,'危险'),COLORGREEN;
+
+力度稍弱:=力度>0 AND 力度<REF(力度,1) AND (力度-REF(力度,1))/REF(力度,1)*100>-25;
+DRAWTEXT(中期安全 AND 力度稍弱,17,'稍弱'),COLORRED;
+
+力度骤减:=力度>0 AND 力度<REF(力度,1) AND 力度危险!=1 AND 力度稍弱!=1;
+DRAWTEXT(中期安全 AND 力度骤减,17,'骤减'),COLORGREEN;
+
+力度无:=力度<0;
+DRAWTEXT(中期安全 AND 力度无,17,'X'),COLORGREEN;
+
+{三、筹码风险类别}
+
+浮筹风险:=浮筹>REF(浮筹,1);
+
+筹码安全:=主力筹码>控盘线 AND 主力筹码>REF(主力筹码,1);
+DRAWTEXT(中期安全 AND 筹码安全,13,'强'),COLORRED;
+
+筹码高风险:=散户筹码>控盘线 OR (散户筹码<控盘线 AND 散户筹码>主力筹码);
+DRAWTEXT(中期安全 AND 筹码高风险,13,'X'),COLORGREEN;
+
+筹码中风险1:=主力筹码<控盘线 AND 散户筹码<主力筹码 AND 主力筹码<REF(主力筹码,1);
+DRAWTEXT(中期安全 AND 筹码中风险1,13,'危险'),COLORGREEN;
+
+筹码中风险2:=主力筹码<控盘线 AND 散户筹码<主力筹码 AND 主力筹码>REF(主力筹码,1);
+DRAWTEXT(中期安全 AND 筹码中风险2,13,'转强'),COLORRED;
+
+
+筹码骤减1:=主力筹码>控盘线 AND 主力筹码<REF(主力筹码,1) AND (主力筹码-REF(主力筹码,1))/REF(主力筹码,1)*100<-50;
+DRAWTEXT(中期安全 AND 筹码骤减1,13,'危险'),COLORGREEN;
+
+筹码微风险:=主力筹码>控盘线 AND 主力筹码<REF(主力筹码,1) AND (主力筹码-REF(主力筹码,1))/REF(主力筹码,1)*100>-25;
+DRAWTEXT(中期安全 AND 筹码微风险,13,'稍弱'),COLORRED;
+
+筹码骤减2:=主力筹码>控盘线 AND 主力筹码<REF(主力筹码,1) AND 筹码骤减1!=1 AND 筹码微风险!=1;
+DRAWTEXT(中期安全 AND 筹码骤减2,13,'骤减'),COLORGREEN;
+
+{三、类别}
+
+强均线:=EXP5>REF(EXP5,1) AND EXP12>REF(EXP12,1) AND EXP50>REF(EXP50,1) AND EXP5>EXP12 AND EXP12>EXP50;
+
+弱均线:=EXP5>REF(EXP5,1) AND EXP12>REF(EXP12,1) AND EXP50>REF(EXP50,1) AND EXP5>EXP12 AND (EXP12>EXP50)!=1;
+
+指标安全共振:=日周共振趋势 OR 日月共振趋势 OR 日周月共振趋势;
+
+日指标安全:=日能量安全 AND MACD日安全 AND SKDJ日安全 AND CCI日安全;
+
+股价阶段涨幅:=(HHV(H,LLV(L,30))-LLV(L,30))/LLV(L,30)*100;{最大涨跌幅百分比限制}
+
+{四、K线/筹码/指标/均线 综合策略}
+
+风险将来:=浮筹风险 AND 股价阶段涨幅>60;
+DRAWTEXT(中期安全 AND 风险将来,-18,'小心'),COLORGREEN;
+
+真正试盘:=(C-REF(C,1))/REF(C,1)*100>=3 AND V/REF(V,1)>=2 AND H>前高 AND C<前高 AND (强均线 OR 弱均线) AND 主力筹码>REF(主力筹码,1) AND 筹码安全 AND 日指标安全 AND 力度>REF(力度,1) AND 力度>0;
+DRAWTEXT(真正试盘,-10,'试'),COLORYELLOW;
+
+共振突破:=筹码安全 AND 指标安全共振 AND (一般过峰 OR 缩量过峰 OR 倍量过峰) AND (强均线 OR 弱均线) AND 筹码安全 AND 力度>REF(力度,1) AND 力度>0;
+DRAWTEXT(共振突破,-10,'强突'),COLORYELLOW;DRAWTEXT(共振突破,-14,'B'),COLORRED;
+
+弱势突破:=筹码安全 AND 日指标安全 AND 指标安全共振!=1 AND (一般过峰 OR 缩量过峰 OR 倍量过峰) AND (强均线 OR 弱均线) AND 力度>REF(力度,1) AND 力度>0;
+DRAWTEXT(弱势突破,-10,'弱突'),COLORYELLOW;DRAWTEXT(共振突破,-14,'B'),COLORRED;
+
+共振追涨:=中期安全 AND 指标安全共振 AND 筹码安全 AND 力度>REF(力度,1) AND 力度>0;
+DRAWTEXT(共振追涨,-18,'追'),COLORRED;DRAWTEXT(共振追涨,-14,'B'),COLORRED;
+
+
+{弱转强信号}
+
+条件1:=EXP5>=EXP12 AND EXP12>EXP50 AND REF(EXP12,1)>REF(EXP50,1) AND EXP12>REF(EXP12,1) AND EXP50>REF(EXP50,1) AND REF(EXP12,1)>REF(EXP12,2) AND REF(EXP50,1)>REF(EXP50,2) AND 中期安全;
+
+条件2:=DIFD>DEAD AND REF(DIFD,1)>REF(DEAD,1) AND DEAD>REF(DEAD,1) AND REF(DEAD,1)>=REF(DEAD,2);
+
+条件3:=(主力筹码>REF(主力筹码,1) AND REF(主力筹码,1)<REF(主力筹码,2)) OR (散户筹码<REF(散户筹码,1) AND REF(散户筹码,1)>REF(散户筹码,2));
+
+条件4:=力度>REF(力度,1) AND REF(力度,1)<REF(力度,2);
+
+条件5:=日K>REF(日K,1);
+
+条件6:=CCI日安全;
+
+条件7:=MACD周安全 AND KDJ周安全 AND CCI周安全;
+
+弱转强:=条件1 AND 条件2 AND (条件3 OR 条件4) AND 条件5 AND 条件6 AND 条件7;
+
+DRAWICON(弱转强,-3,23);
+
+
+
+
+日线短买:=日指标安全 AND 主力筹码>REF(主力筹码,1) AND 筹码高风险!=1 AND 筹码中风险1!=1 AND 力度>REF(力度,1) AND 力度>0;
+DRAWTEXT(日线短买,-14,'B'),COLORRED;
+
+卖出信号1:=力度危险 OR 力度<0 OR 筹码高风险 OR 筹码中风险1;
+DRAWTEXT(中期安全 AND 卖出信号1,-14,'S'),COLORGREEN;
+
+
+
+
+DRAWTEXT_FIX(1,0.02,0.01,0,'◆相对大盘强弱◆'),COLORWHITE;
+DRAWTEXT_FIX(1,0.02,0.10,0,'◆相对行业强弱◆'),COLORWHITE;
+DRAWTEXT_FIX(1,0.02,0.18,0,'◆相对前日力度◆'),COLORWHITE;
+DRAWTEXT_FIX(1,0.02,0.27,0,'◆筹码风险类别◆'),COLORWHITE;
+DRAWTEXT_FIX(1,0.02,0.83,0,'◆相对买卖信号◆'),COLORWHITE;

@@ -1,0 +1,86 @@
+{名称: 懂牛多头突破F}
+成本突破1:=EMA(C,12)-EMA(C,25),NODRAW;
+
+成本突破2:=EMA(成本突破1,6),NODRAW;
+
+成本突破3:=C>MA(C,5);
+
+DIF:=EMA(C,12)-EMA(C,26);
+
+DEA:=EMA(DIF,9);
+
+MACD:=(DIF-DEA)*2;
+
+XG:=MACD>0;
+
+获利回吐:(成本突破2>=0)*成本突破2,COLORLIBLUE,LINETHICK1;
+
+空头回补:(成本突破2<0)*成本突破2,COLORMAGENTA,LINETHICK1;
+
+坚绝做空:(成本突破1<0)*成本突破1,COLORGREEN,LINETHICK1;
+
+买入持股:(成本突破1>=0)*成本突破1,COLORRED,LINETHICK1;
+
+STICKLINE(成本突破2>=0,成本突破2,0,3.2,0),COLORAAAAAA;
+
+STICKLINE(成本突破2>=0,成本突破2,0,2.9,0),COLOR777777;
+
+STICKLINE(成本突破2>=0,成本突破2,0,2.4,0),COLOR999999;
+
+STICKLINE(成本突破2>=0,成本突破2,0,1.8,0),COLORBBBBBB;
+
+STICKLINE(成本突破2>=0,成本突破2,0,1.1,0),COLORDDDDDD;
+
+STICKLINE(成本突破2>=0,成本突破2,0,0.3,0),COLORFFFFFF;
+
+STICKLINE(成本突破2<0,成本突破2,0,3.2,0),COLORFF5500;
+
+
+
+STICKLINE(成本突破2<0,成本突破2,0,2.9,0),COLORYELLOW;
+
+STICKLINE(成本突破2<0,成本突破2,0,2.4,0),COLORYELLOW;
+
+STICKLINE(成本突破2<0,成本突破2,0,1.8,0),COLORYELLOW;
+
+STICKLINE(成本突破2<0,成本突破2,0,1.1,0),COLORYELLOW;
+
+STICKLINE(成本突破2<0,成本突破2,0,0.3,0),COLORYELLOW;
+
+STICKLINE(成本突破1<0,成本突破1,0,3.2,0),COLORCC0066;
+
+STICKLINE(成本突破1<0,成本突破1,0,2.9,0),COLOREE0066;
+
+STICKLINE(成本突破1<0,成本突破1,0,1.8,0),COLORFF2266;
+
+STICKLINE(成本突破1<0,成本突破1,0,1.1,0),COLORFF4466;
+
+STICKLINE(成本突破1<0,成本突破1,0,0.3,0),COLORFF6666;
+
+持股区域判断:=IF(获利回吐 > 0,1,0);
+
+持股流出天数:=REF(COUNT(成本突破1<成本突破2,3),1) >=3;
+
+持股强:=持股区域判断=1 AND 持股流出天数 AND 成本突破1>成本突破2;
+
+回补区域判断:=IF(空头回补 < 0,1,0),NODRAW;
+
+回补流出:=回补区域判断 AND ABS(成本突破2)/ABS(成本突破1)<2,NODRAW;
+
+回补流程天数:=REF(COUNT(回补流出,3),1) >=3,NODRAW;
+
+回补强:=回补流程天数 AND ABS(成本突破2)/ABS(成本突破1) >= 2;
+
+特殊区域强:=回补流程天数 AND REF(成本突破1,1)<0 AND 成本突破1>0;
+
+开始做空:REF(成本突破1>成本突破2,1) AND 成本突破2>成本突破1,COLORBLUE,NODRAW;
+
+开始做多:REF(成本突破1<成本突破2,1) AND 成本突破2<成本突破1,COLORRED,NODRAW;
+
+STICKLINE(开始做多 AND 成本突破3 AND XG,买入持股+0.5,0,0.3,0),COLORFF6666;
+
+DRAWICON(成本突破1>=0,成本突破2,5);
+
+DRAWTEXT(开始做多 AND 成本突破3 AND XG,买入持股+0.5,'★多★'),COLORYELLOW ,LINETHICK2;
+
+DRAWICON(开始做多 AND 成本突破3 AND XG,买入持股,1);

@@ -1,0 +1,20 @@
+{参数: N(1,1000,1)}
+{名称: ADX}
+DM加 := IF(HIGH - REF(HIGH, 1) > REF(LOW, 1) - LOW, MAX(HIGH - REF(HIGH, 1), 0), 0);  
+DM减 := IF(REF(LOW, 1) - LOW > HIGH - REF(HIGH, 1), MAX(REF(LOW, 1) - LOW, 0), 0);  
+
+
+DM加平均 := EMA(DM加, N);  
+DM减平均 := EMA(DM减, N);  
+  
+TRR := MAX(MAX(HIGH - LOW, ABS(HIGH - REF(CLOSE, 1))), ABS(LOW - REF(CLOSE, 1)));  
+ATR := EMA(TRR, N);  
+
+ 
+DI加 := (DM加平均 / ATR) * 100;  
+DI减 := (DM减平均 / ATR) * 100;
+
+  
+DX := ABS(DI加 - DI减) / (DI加 + DI减) * 100;
+
+ADX:EMA(DX,N);

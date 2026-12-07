@@ -1,0 +1,14 @@
+{参数: N(0,1000,1)}
+{名称: 回撤线百分位}
+{===== 历史回撤 水下曲线 =====}
+{画线方法：副图   周期：季线/日线通用}
+前高:=HHV(C,0);                 {上市以来最高收盘,0=从第一根算起}
+RC:=(C/前高-1)*100;
+
+回撤:RC,COLOR7CD026,LINETHICK2,NODRAW;
+
+{----------历史回撤曲线百分位----------}
+CLOSE_PRICE:=回撤;
+历史最低:=CONST(LLV(CLOSE_PRICE,N));
+历史最高:=CONST(HHV(CLOSE_PRICE,N));
+历史回撤百分位:(CLOSE_PRICE-历史最低)/(历史最高-历史最低)*100,COLORWHITE,LINETHICK1;

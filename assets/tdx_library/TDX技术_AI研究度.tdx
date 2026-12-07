@@ -1,0 +1,39 @@
+{名称: AI研究度}
+{公式名称: AI研究度
+公式描述: 
+无参数
+公式类型: 技术指标公式-特色型
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:
+SUPH指标称为主力活跃度,基于LEVEL2数据的逐单分析,用逐笔成交大单之和除以2倍流通盘。
+指标用法:
+(1)柱状图为红色表示当逐笔成交买入大单大于逐笔成交卖出大单,柱状图为绿色表示当逐笔成交买入大单小于逐笔成交卖出大单,通过观察柱状图的颜色及长度来确定主力活跃度。
+(2)研判时可结合SUP系列指标组中的其它指标及DDE系列指标(SUP主力资金系列指标包含SUPL、SUPV、SUPH;DDE深度数据决策系列指标包含DDX、DDY、DDZ)
+
+公式源码:}
+X_1:=LARGEINTRDVOL*DYNAINFO(7)-LARGEOUTTRDVOL*DYNAINFO(7);
+资金研究度:X_1*10000/(1*FINANCE(40)),NODRAW,COLORWHITE;
+平均研究度:MA(MA(MA(资金研究度,2),3),4)*4,COLORCYAN,LINETHICK2;
+STICKLINE(X_1>=0,0,资金研究度,1,0),COLORRED;
+STICKLINE(X_1<0,0,资金研究度,1,0),COLORGREEN;
+X_2:=L2_AMO(0,2)/10000;
+X_3:=L2_AMO(1,2)/10000;
+X_4:=L2_AMO(2,2)/10000;
+X_5:=L2_AMO(3,2)/10000;
+X_6:=(-L2_AMO(0,3))/10000;
+X_7:=(-L2_AMO(1,3))/10000;
+X_8:=(-L2_AMO(2,3))/10000;
+X_9:=(-L2_AMO(3,3))/10000;
+净流入:X_2+X_3+X_4+X_5+(X_6+X_7+X_8+X_9),NODRAW,COLORWHITE;
+主净流入:X_2+X_3-(X_6+X_7),NODRAW,COLORWHITE;
+超大单:X_2+X_6,NODRAW,COLORWHITE;
+大单:X_3+X_7,NODRAW,COLORWHITE;
+连续飘红:BARSLASTCOUNT(资金研究度>0),NODRAW,COLORMAGENTA;
+N日飘红:COUNT(资金研究度>0,10),NODRAW,COLORGREEN;
+IF(平均研究度>0,平均研究度,DRAWNULL),COLORMAGENTA,LINETHICK2;

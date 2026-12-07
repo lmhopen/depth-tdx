@@ -1,0 +1,81 @@
+{参数: N(0,1000,1)}
+{名称: 五个百分指标}
+{价格百分位-全历史版,对应原MACD百分比逻辑}
+100,COLORGRAY;
+80,COLORWHITE;
+50,POINTDOT,COLORGRAY;
+20,COLORWHITE;
+0,COLORGRAY;
+
+
+CLOSE_PRICE:=C;
+历史最低:=CONST(LLV(CLOSE_PRICE,N));  {上市以来收盘价最低}
+历史最高:=CONST(HHV(CLOSE_PRICE,N));  {上市以来收盘价最高}
+
+价格百分位:(CLOSE_PRICE-历史最低)/(历史最高-历史最低)*100,COLORRED,LINETHICK1;
+
+{钻石底出击,钻石底百分位}
+A:=(((((((((((((59 - 59) + 66) - 44) + 20) + 2) + (24 * 100000000)) + 5) - 5) + 1700000) + 1580) + 3) - 3) - 44);
+∮:=((((6 * 100000000) + 23578500) + 92) + 3);
+ADD:=((((23 + 21) - 44) + 1000) + 171);
+DES:=(((122 - 33) + 30) + 3);
+VAR1:=REF((LOW+OPEN+CLOSE+HIGH)/4,1);
+VAR2:=(REF(LOW,1));
+VAR3:=(((SMA(ABS((LOW - VAR2)),3,1) / SMA(MAX((LOW - VAR2),0),3,1)) * 100));
+VAR4:=(EMA(IF((CLOSE * 1.3),(VAR3 * 10),(VAR3 / 10)),3));
+VAR5:=(LLV(LOW,30));
+VAR6:=(HHV(VAR4,30));
+VAR7:=(IF(MA(CLOSE,58),1,0));
+VAR8:=(((EMA(IF((LOW <= VAR5),((VAR4 + (VAR6 * 2)) / 2),0),3) / 618) * VAR7));
+VAR9:=(IF((VAR8 > 100),100,VAR8)),NODRAW;
+吸筹:=(VAR9 > -(150));
+底部吸筹指标:=((((CLOSE - MA(CLOSE,20)) / MA(CLOSE,20)) * 100));
+底筹:=IF((((底部吸筹指标 < 0) && ( A)) && ( ∮)),(底部吸筹指标 * 4),0),COLORGREEN;
+就是这个:=IF(底筹<-100,-100,底筹),NODRAW;
+
+
+CLOSE_PRICE2:=就是这个;
+历史最低2:=CONST(LLV(CLOSE_PRICE2,N));  {上市以来收盘价最低}
+历史最高2:=CONST(HHV(CLOSE_PRICE2,N));  {上市以来收盘价最高}
+
+钻石底百分位:(CLOSE_PRICE2-历史最低2)/(历史最高2-历史最低2)*100,COLORMAGENTA,LINETHICK1;
+
+{MACD百分位}
+DIFF:=(EMA(CLOSE,12)-EMA(CLOSE,26));
+DEA:=EMA(DIFF,9);
+MACD2:=2*(DIFF-DEA);
+
+底:=CONST(LLV(MACD2,N));        {N=0表示自上市以来}
+顶:=CONST(HHV(MACD2,N));
+
+MACD百分位:(MACD2-底)/(顶-底)*100,COLORYELLOW;
+
+{新五分位趋势}
+X_1:=9;
+X_2:=3;
+X_3:=3;
+X_4:=0.5;
+
+X_5:=(CLOSE-LLV(LOW,X_1))/(HHV(HIGH,X_1)-LLV(LOW,X_1))*100;
+X_6:=SMA(X_5,X_2,1);
+X_7:=SMA(X_6,X_3,1);
+J:=(3*X_6-2*X_7)/100,NODRAW;
+
+CLOSE_PRICE4:=J;
+历史最低4:=CONST(LLV(CLOSE_PRICE4,N));  {上市以来收盘价最低}
+历史最高4:=CONST(HHV(CLOSE_PRICE4,N));  {上市以来收盘价最高}
+
+新五分位百分位:(CLOSE_PRICE4-历史最低4)/(历史最高4-历史最低4)*100,COLORGREEN,LINETHICK1;
+
+{雪糕冰淇淋,长短波段}
+
+RSV:=(CLOSE-LLV(LOW,7))/(HHV(HIGH,7)-LLV(LOW,7))*100;
+
+
+短A:=SMA(RSV,3,1),NODRAW;
+
+CLOSE_PRICE5:=短A;
+历史最低5:=CONST(LLV(CLOSE_PRICE5,N));  {上市以来收盘价最低}
+历史最高5:=CONST(HHV(CLOSE_PRICE5,N));  {上市以来收盘价最高}
+
+雪糕短A百分位:(CLOSE_PRICE5-历史最低5)/(历史最高5-历史最低5)*100,COLORCYAN;

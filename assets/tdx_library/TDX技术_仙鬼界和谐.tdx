@@ -1,0 +1,23 @@
+{名称: 仙鬼界和谐}
+{公式名称: 仙鬼界
+公式描述: 
+无参数
+公式类型: 技术指标公式-神系
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:无
+公式源码:}
+FC:CLOSE-REF(MA(CLOSE,90),9);
+F33:REF(MA(CLOSE,3),3)-REF(MA(CLOSE,90),9);
+F75:REF(MA(CLOSE,7),5)-REF(MA(CLOSE,90),9);
+F255:REF(MA(CLOSE,25),5)-REF(MA(CLOSE,90),9);
+0,DOTLINE,COLORBLUE;
+DRAWTEXT_FIX(ISLASTBAR,0,0.03,0,'FC>0');
+DRAWTEXT_FIX(ISLASTBAR,0,0.12,0,'CR>250');
+DRAWTEXT_FIX(ISLASTBAR,0,0.21,0,'VR>300');
+DRAWTEXT_FIX(ISLASTBAR,0,0.3,0,'PSY>=75');

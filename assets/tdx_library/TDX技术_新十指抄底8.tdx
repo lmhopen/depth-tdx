@@ -1,0 +1,34 @@
+{参数: C1(10,15,10); KZL(5,10,5); DBBB(-8,-2,-2)}
+{名称: 新十指抄底8}
+{绝对抄底逃顶}
+AA:=(O+H+L+C)/4;
+A1:=HHV(AA,15);
+A2:=LLV(AA,15);
+A3:=A1-A2;
+A4:=EMA((AA-A2)/A3,2)*100;
+B1:=HHV(AA,60);
+B2:=LLV(AA,60);
+B3:=B1-B2;
+B4:=EMA((AA-B2)/B3,2)*100;
+条件1:=(A4>C1 AND B4>C1);
+
+{看主力趋势}
+AAA1:=REF(CLOSE,2);
+AAA2:=SMA(MAX(CLOSE-AAA1,0),7,1)/SMA(ABS(CLOSE-AAA1),7,1)*100;
+条件2:=AAA2>KZL;
+
+{合买底分买顶}
+VAR2:=(H+L+C*2)/4;
+VAR3:=EMA(VAR2,7);
+VAR4:=STD(VAR2,7);
+VAR5:=(VAR2-VAR3)*100/VAR4;
+VAR6:=EMA(VAR5,3);
+BB1:=(EMA(VAR6,5)+100)/2-3;
+AA1:=HHV(BB,3);
+条件3:=BB1>DBBB AND AA1>DBBB;
+
+
+
+抄底:(条件1+条件2+条件3)=0;
+
+胜率:78.48,NODRAW;

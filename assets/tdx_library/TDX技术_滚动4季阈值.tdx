@@ -1,0 +1,50 @@
+{参数: TH(-1000,1000,1)}
+{名称: 滚动4季阈值}
+{===== 回撤触发 · 之后胜率与收益统计 =====}
+{画线方法：副图   周期：季线(必须)}
+
+{TH:=-20;}                    {触发阈值：回撤 <= -20%}
+HC:=HHV(C,0);               {历史最高收盘,非未来函数}
+DD:=(C/HC-1)*100;           {当前回撤 %}
+回撤:DD;
+
+{--- 1 年 = 4 季 ---}
+T1:=REF(DD,4)<=TH;
+G1:=IF(T1,C/REF(C,4)-1,0);
+N1:=COUNT(T1,0);
+样1:=N1,NODRAW;
+均1:=SUM(G1,0)/IF(N1>0,N1,1)*100,NODRAW;
+胜1:=COUNT(T1 AND G1>0,0)/IF(N1>0,N1,1)*100,NODRAW;
+
+{--- 2 年 = 8 季 ---}
+T2:=REF(DD,8)<=TH;
+G2:=IF(T2,C/REF(C,8)-1,0);
+N2:=COUNT(T2,0);
+样2:=N2,NODRAW;
+均2:=SUM(G2,0)/IF(N2>0,N2,1)*100,NODRAW;
+胜2:=COUNT(T2 AND G2>0,0)/IF(N2>0,N2,1)*100,NODRAW;
+
+{--- 3 年 = 12 季 ---}
+T3:=REF(DD,12)<=TH;
+G3:=IF(T3,C/REF(C,12)-1,0);
+N3:=COUNT(T3,0);
+样3:=N3,NODRAW;
+均3:=SUM(G3,0)/IF(N3>0,N3,1)*100,NODRAW;
+胜3:=COUNT(T3 AND G3>0,0)/IF(N3>0,N3,1)*100,NODRAW;
+
+{--- 去重：每轮熊市只算首次跌破 ---}
+T1F:=T1 AND NOT(REF(T1,1));
+N1F:=COUNT(T1F,0);
+首样:=N1F,NODRAW;
+首胜:=COUNT(T1F AND G1>0,0)/IF(N1F>0,N1F,1)*100,NODRAW;
+
+{--- 基准：任意季度买入,持有 1 年(新增)---}
+基准样:=BARSCOUNT(C)-4;
+基准胜:COUNT(C>REF(C,4),0)/IF(基准样>0,基准样,1)*100,COLORWHITE;
+基准均:=SUM(IF(REF(C,4)>0,C/REF(C,4)-1,0),0)/IF(基准样>0,基准样,1)*100;
+超额:胜1-基准胜;
+
+{--- 当前状态 ---}
+现在回撤:DD,NODRAW;
+现在胜率:IF(DD<=TH,胜1,DRAWNULL),COLORYELLOW;
+历史同类收益:均1,COLORWHITE,NODRAW;

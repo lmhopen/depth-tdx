@@ -1,0 +1,13 @@
+{名称: 价格百分位主}
+{价格百分位-全历史版,对应原MACD百分比逻辑}
+100,COLORRED;
+80,COLORRED;
+50,COLORBLUE;
+20,COLORRED;
+0,COLORRED;
+
+CLOSE_PRICE:=C;
+历史最低:=CONST(LLV(CLOSE_PRICE,0));  {上市以来收盘价最低}
+历史最高:=CONST(HHV(CLOSE_PRICE,0));  {上市以来收盘价最高}
+
+价格百分位:(CLOSE_PRICE-历史最低)/(历史最高-历史最低)*100,COLORWHITE;

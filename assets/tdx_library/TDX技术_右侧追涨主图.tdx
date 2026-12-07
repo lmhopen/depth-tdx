@@ -1,0 +1,20 @@
+{名称: 右侧追涨主图}
+操盘线:MA(CLOSE,5);
+
+生命线:MA(CLOSE,10);
+
+ABC18:=(CLOSE-LLV(LOW,27))/(HHV(HIGH,27)-LLV(LOW,27))*100;
+
+主力线:=SMA(ABC18,3,1),COLORMAGENTA;
+
+散户线:=SMA(主力线,3,1),COLORGREEN;
+
+趋势线:=SMA(散户线,3,1),COLORYELLOW;
+
+滤过:=C>MA(C,10);  
+
+DRAWICON(CROSS( 主力线,趋势线)AND 滤过,L,9);
+
+STICKLINE(CROSS( 主力线,趋势线)AND 滤过,O,C,2,0),COLORMAGENTA;
+
+DRAWTEXT(CROSS( 主力线,趋势线)AND 滤过,LOW*0.986,'★追★'),COLORYELLOW;

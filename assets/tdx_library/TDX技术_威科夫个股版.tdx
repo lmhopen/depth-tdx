@@ -1,0 +1,550 @@
+{名称: 威科夫个股版}
+{公式名称: 威科夫个股版}
+
+{================ 参数区 ================}
+N:=20;
+TR_N:=30;
+EF:=5;
+VOL_MA:=20;
+WIDE:=40;
+VOL_SHRINK:=0.9;
+VOL_EXPAND:=1.4;
+VOL_HUGE:=1.9;
+VOL_DRY:=0.75;
+POS_LOW:=25;
+POS_HIGH:=75;
+RS_N:=20;
+CONFIRM_N:=3;
+DEDUP:=30;
+
+{================ 基础数据 ================}
+HH := HHV(H, N);
+LL := LLV(L, N);
+MID := (HH + LL) / 2;
+VMA := MA(VOL, VOL_MA);
+
+{================ 波动率 ================}
+TR1 := MAX(MAX(H-L, ABS(REF(C,1)-H)), ABS(REF(C,1)-L));
+ATR1 := MA(TR1, 14);
+OFF := IF(ATR1>0, ATR1, C*0.01);
+波动率 := ATR1 / C * 100;
+波动均值 := MA(波动率, 60);
+
+{================ 参数自适应 ================}
+自适应WIDE := WIDE * MAX(0.5, MIN(2.0, IF(波动均值 > 0, 波动率 / 波动均值, 1)));
+VOL_SH_A := VOL_SHRINK * MAX(0.5, MIN(2.0, IF(波动均值 > 0, 波动均值 / 波动率, 1)));
+VOL_EX_A := VOL_EXPAND * MAX(0.5, MIN(2.0, IF(波动均值 > 0, 波动均值 / 波动率, 1)));
+自适应VOL_HUGE := VOL_HUGE * MAX(0.5, MIN(2.0, IF(波动均值 > 0, 波动均值 / 波动率, 1)));
+自适应VOL_DRY := VOL_DRY * MAX(0.5, MIN(2.0, IF(波动均值 > 0, 波动率 / 波动均值, 1)));
+自适应SP := MAX(0.90, MIN(0.999, 1 - (波动率 / 100) * 1.5));
+自适应UT := MAX(1.001, MIN(1.10, 1 + (波动率 / 100) * 1.5));
+
+{================ 成交量分级 ================}
+巨量 := V > VMA * 自适应VOL_HUGE;
+放量 := V > VMA * VOL_EX_A;
+缩量 := V < VMA * 自适应VOL_DRY;
+
+{================ K线形态 ================}
+下影 := MIN(C, O) - L;
+上影 := H - MAX(C, O);
+实体 := ABS(C - O) + 0.001;
+长下影 := 下影 > 实体 * 2;
+长上影 := 上影 > 实体 * 2;
+收盘位置 := (C - L) / (H - L + 0.001);
+K线振幅 := (H - L) / (C + 0.001) * 100;
+
+{================ 交易区间 ================}
+区间上沿 := HHV(H, TR_N);
+区间下沿 := LLV(L, TR_N);
+前区间上沿 := REF(区间上沿, 1);
+前区间下沿 := REF(区间下沿, 1);
+区间中轴 := (区间上沿 + 区间下沿) / 2;
+区间宽度 := (区间上沿 - 区间下沿) / (区间下沿 + 0.001) * 100;
+
+区间内量 := SUM(V, TR_N);
+前区间量 := REF(SUM(V, TR_N), TR_N);
+量收缩 := 区间内量 < 前区间量 * VOL_SH_A;
+波动收缩 := 波动率 < 波动均值 * 1.0;
+窄幅 := 区间宽度 < 自适应WIDE;
+TR有效 := 窄幅 AND (量收缩 OR 波动收缩);
+
+区间位置 := (C - 区间下沿) / (区间上沿 - 区间下沿 + 0.001) * 100;
+低位区 := 区间位置 < POS_LOW;
+高位区 := 区间位置 > POS_HIGH;
+累积区 := 低位区 AND TR有效;
+派发区 := 高位区 AND TR有效;
+
+{================ 趋势环境 ================}
+MA20 := MA(C, 20);
+MA60 := MA(C, 60);
+下跌背景 := MA20 < MA60 AND C < MA60;
+上涨背景 := MA20 > MA60 AND C > MA60;
+
+{================ 相对强弱 ================}
+大盘C := INDEXC;
+大盘涨跌 := (大盘C - REF(大盘C, RS_N)) / (REF(大盘C, RS_N) + 0.001) * 100;
+个股涨跌 := (C - REF(C, RS_N)) / (REF(C, RS_N) + 0.001) * 100;
+相对强弱 := 个股涨跌 - 大盘涨跌;
+强于大盘 := 相对强弱 > 0;
+弱于大盘 := 相对强弱 < 0;
+
+{================ 多周期确认 ================}
+周C原始 := DRAWNULL;
+周MA5原始 := MA(C,5);
+周MA25原始 := MA(C,25);
+周数据有效 := 周C原始 > 0;
+周C := IF(周数据有效, 周C原始, C);
+周MA5 := IF(周数据有效, 周MA5原始, MA(C,5));
+周MA25 := IF(周数据有效, 周MA25原始, MA(C,25));
+周线多头 := 周C > 周MA5 AND 周MA5 > 周MA25;
+周线空头 := 周C < 周MA5 AND 周MA5 < 周MA25;
+周线震荡 := NOT(周线多头) AND NOT(周线空头);
+
+{================ 冰线/小溪 ================}
+冰线 := REF(LLV(L, 60), 1);
+小溪 := REF(HHV(H, 60), 1);
+
+{================ VWAP ================}
+VWAP20 := SUM(AMOUNT, 20) / (SUM(V, 20) * 100 + 0.001);
+VWAP60 := SUM(AMOUNT, 60) / (SUM(V, 60) * 100 + 0.001);
+
+{================ P&F 因果计数(后台) ================}
+PF箱体 := MAX(ATR1 * 0.5, C * 0.005);
+PF新高数 := COUNT(H > REF(HHV(H, 20), 1), 60);
+PF新低数 := COUNT(L < REF(LLV(L, 20), 1), 60);
+PF水平计数 := MAX(PF新高数, PF新低数);
+PF因果目标上 := 前区间上沿 + PF水平计数 * PF箱体;
+PF因果目标下 := 前区间下沿 - PF水平计数 * PF箱体;
+
+{================ VSA 量价细节(后台) ================}
+无需求 := C >= O AND K线振幅 < 2.5 AND V < REF(V, 1) AND 高位区;
+无供给 := C <= O AND K线振幅 < 2.5 AND V < REF(V, 1) AND 低位区;
+停止量 := C < REF(C, 1) AND V > VMA * 1.3 AND 收盘位置 > 0.6 AND 低位区;
+吸筹量 := V > VMA * 1.8 AND ABS(C - REF(C, 1)) / (REF(C, 1) + 0.001) < 0.015;
+高潮量 := V > VMA * 2 AND (长上影 OR 长下影);
+抛售枯竭 := C < REF(C, 1) AND V > VMA * 1.5 AND 收盘位置 > 0.5 AND 低位区;
+买入枯竭 := C > REF(C, 1) AND V > VMA * 1.5 AND 收盘位置 < 0.5 AND 高位区;
+VSA买信号 := 无供给 OR 停止量 OR 抛售枯竭;
+VSA卖信号 := 无需求 OR 买入枯竭;
+
+{================ 趋势强度与动量(后台) ================}
+TR14 := SUM(TR1, 14);
+HD := H - REF(H, 1);
+LD := REF(L, 1) - L;
+DMP := SUM(IF(HD > 0 AND HD > LD, HD, 0), 14);
+DMM := SUM(IF(LD > 0 AND LD > HD, LD, 0), 14);
+PDI := DMP / (TR14 + 0.001) * 100;
+MDI := DMM / (TR14 + 0.001) * 100;
+ADX值 := MA(ABS(MDI - PDI) / (MDI + PDI + 0.001) * 100, 6);
+趋势强 := ADX值 > 25;
+多头趋势 := PDI > MDI AND 趋势强;
+空头趋势 := MDI > PDI AND 趋势强;
+
+DIF := EMA(C, 12) - EMA(C, 26);
+DEA := EMA(DIF, 9);
+MACD柱 := (DIF - DEA) * 2;
+MACD多头 := DIF > DEA AND DIF > 0;
+MACD空头 := DIF < DEA AND DIF < 0;
+
+LC := REF(C, 1);
+RSI6 := SMA(MAX(C - LC, 0), 6, 1) / (SMA(ABS(C - LC), 6, 1) + 0.001) * 100;
+RSI超卖 := RSI6 < 30;
+RSI超买 := RSI6 > 70;
+
+{================ 因果计数目标位 ================}
+区间宽度价值 := 区间上沿 - 区间下沿;
+SOS目标位 := 前区间上沿 + MIN(区间宽度价值, 前区间上沿 * 0.15);
+SOW目标位 := 前区间下沿 - MIN(区间宽度价值, 前区间下沿 * 0.15);
+
+{================ 支撑阻力互换 ================}
+SR突破上 := C > 前区间上沿 AND REF(C, 1) <= 前区间上沿 AND C > O;
+SR突破下 := C < 前区间下沿 AND REF(C, 1) >= 前区间下沿 AND C < O;
+SR上距 := BARSLAST(SR突破上);
+SR下距 := BARSLAST(SR突破下);
+SR上沿值 := REF(前区间上沿, SR上距);
+SR下沿值 := REF(前区间下沿, SR下距);
+SR上后极低 := LLV(L, SR上距 + 1);
+SR下后极高 := HHV(H, SR下距 + 1);
+
+SR互换上 := SR上距 >= 3 AND SR上距 <= 40
+            AND SR上后极低 <= SR上沿值 * 1.03
+            AND SR上后极低 >= SR上沿值 * 0.97
+            AND C > SR上沿值
+            AND C > O AND C > REF(C,1);
+
+SR互换下 := SR下距 >= 3 AND SR下距 <= 40
+            AND SR下后极高 >= SR下沿值 * 0.97
+            AND SR下后极高 <= SR下沿值 * 1.03
+            AND C < SR下沿值
+            AND C < O AND C < REF(C,1);
+
+{================ 努力与结果 ================}
+PRICE_EF := (C - REF(C, EF)) / (REF(C, EF)+0.001) * 100;
+VOL_S := SUM(V, EF);
+AVG_VOL_S := MA(VOL_S, 30);
+NO := (VOL_S - AVG_VOL_S) / (AVG_VOL_S+0.001) * 100;
+努力大结果小 := NO > 20 AND ABS(PRICE_EF) < 2;
+牛背离_原 := 努力大结果小 AND PRICE_EF < 0;
+熊背离_原 := 努力大结果小 AND PRICE_EF > 0;
+牛背离 := 牛背离_原 AND 低位区 AND (C > O OR C > REF(C,1));
+转弱K := C < O OR C < REF(C,1) OR 收盘位置 < 0.5;
+熊背离 := 熊背离_原 AND 高位区 AND 转弱K;
+牛确认 := REF(牛背离,1) AND C > REF(C,1) AND C > O;
+熊确认 := REF(熊背离,1) AND C < REF(C,1) AND C < O;
+
+{================ 供需指数 ================}
+上涨日量 := SUM(IF(C > O, V * 收盘位置, 0), 20);
+下跌日量 := SUM(IF(C < O, V * (1-收盘位置), 0), 20);
+供需指数 := (上涨日量 - 下跌日量) / (上涨日量 + 下跌日量 + 0.001) * 100;
+供需指数前 := REF(供需指数, 1);
+供需上穿 := 供需指数 > 0 AND 供需指数前 <= 0;
+供需下穿 := 供需指数 < 0 AND 供需指数前 >= 0;
+供需转强预警 := 供需上穿 AND 低位区;
+供需转弱预警 := 供需下穿 AND 高位区;
+
+价格新低严格 := L < REF(LLV(L,20),1);
+新低段 := 价格新低严格 AND REF(价格新低严格,1)=0;
+前低距 := REF(BARSLAST(新低段),1)+1;
+供需前低 := REF(供需指数,前低距);
+供需底背预警 := 新低段 AND 供需指数 > 供需前低 AND 供需指数 < 0 
+                AND 低位区 AND (长下影 OR C > O);
+供需底确认 := REF(供需底背预警,1) AND C > REF(C,1) AND C > O;
+
+价格新高严格 := H > REF(HHV(H,20),1);
+新高段 := 价格新高严格 AND REF(价格新高严格,1)=0;
+前高距 := REF(BARSLAST(新高段),1)+1;
+供需前高 := REF(供需指数,前高距);
+供需顶背预警 := 新高段 AND 供需指数 < 供需前高 AND 供需指数 > 0 
+                AND 高位区 AND (长上影 OR C < O);
+供需顶确认 := REF(供需顶背预警,1) AND C < REF(C,1) AND C < O;
+
+{================ 累积阶段事件序列 ================}
+PS预警 := 下跌背景 AND (放量 OR 巨量) AND 长下影 AND 区间位置 < 40;
+PS := REF(PS预警,1) AND C > O AND C > REF(C,1);
+
+SC预警 := (低位区 OR 下跌背景) AND 巨量 AND 长下影 AND 收盘位置 > 0.5;
+SC := REF(SC预警,1) AND C > REF(C,1);
+
+最近SC := BARSLAST(SC);
+AR事件 := 最近SC >= 1 AND 最近SC <= 30 
+          AND C > REF(C, 最近SC) 
+          AND 区间位置 > 50;
+
+ST := 最近SC >= 5 AND 最近SC <= 60
+      AND ABS(L - REF(L, 最近SC)) / (REF(L, 最近SC)+0.001) < 0.03
+      AND 缩量 AND 收盘位置 > 0.4;
+
+SPRING预警 := L < 前区间下沿 * 自适应SP 
+              AND C > 前区间下沿 
+              AND 区间位置 < 40 
+              AND (缩量 OR 放量);
+SPRING := REF(SPRING预警,1) AND L > REF(L,1) AND C > O;
+
+最近SPRING := BARSLAST(SPRING);
+TEST := 最近SPRING >= 1 AND 最近SPRING <= 20
+        AND L > REF(L, 最近SPRING)
+        AND 缩量 AND 区间位置 < 40
+        AND 收盘位置 > 0.4;
+
+SOS预警 := C > 前区间上沿 AND 放量 AND 强于大盘;
+SOS := REF(SOS预警,1) AND C > REF(C,1);
+
+最近SOS := BARSLAST(SOS);
+LPS := 最近SOS >= 1 AND 最近SOS <= 30
+       AND L > REF(前区间上沿, 最近SOS) * 0.98
+       AND 缩量 AND C > O;
+
+JOC预警 := C > 小溪 AND 放量 AND C > O;
+JOC := REF(JOC预警,1) AND C > REF(C,1);
+
+最近JOC := BARSLAST(JOC);
+BU := 最近JOC >= 1 AND 最近JOC <= 30
+      AND L > REF(小溪, 最近JOC) * 0.98
+      AND 缩量 AND C > O;
+
+{================ 派发阶段事件序列 ================}
+PSY预警 := 上涨背景 AND (放量 OR 巨量) AND 长上影 AND 区间位置 > 60;
+PSY := REF(PSY预警,1) AND C < REF(C,1);
+
+BC预警 := (高位区 OR 上涨背景) AND 巨量 AND 长上影 AND 收盘位置 < 0.5;
+BC := REF(BC预警,1) AND C < REF(C,1);
+
+最近BC := BARSLAST(BC);
+派AR事件 := 最近BC >= 1 AND 最近BC <= 30 
+            AND C < REF(C, 最近BC) 
+            AND 区间位置 < 50;
+
+派ST := 最近BC >= 5 AND 最近BC <= 60
+        AND ABS(H - REF(H, 最近BC)) / (REF(H, 最近BC)+0.001) < 0.03
+        AND 缩量 AND 收盘位置 < 0.6;
+
+UT_价 := H > REF(HHV(H, 20), 1) * 自适应UT;
+UT_量 := 放量 OR 巨量;
+UT_回落 := 长上影 OR C < O OR 收盘位置 < 0.5;
+UT预警 := UT_价 AND UT_量 AND UT_回落 
+          AND (高位区 OR 区间位置 > 70);
+UT事件 := REF(UT预警,1) AND C < REF(C,1);
+
+放量滞涨 := 放量 AND 高位区 AND C < REF(C, 1) * 1.005;
+
+最近UT := BARSLAST(UT事件);
+UTAD预警 := 最近UT >= 1 AND 最近UT <= 30
+            AND H > REF(H, 最近UT)
+            AND C < REF(C, 最近UT)
+            AND (放量 OR 巨量);
+UTAD := REF(UTAD预警,1) AND C < REF(C,1);
+
+SOW预警 := C < 前区间下沿 AND 放量 AND 弱于大盘;
+SOW := REF(SOW预警,1) AND C < REF(C,1);
+
+最近SOW := BARSLAST(SOW);
+LPSY := 最近SOW >= 1 AND 最近SOW <= 30
+        AND H < REF(前区间下沿, 最近SOW) * 1.02
+        AND 缩量 AND C < O;
+
+{================ 阶段转换 ================}
+近期累积 := BARSLAST(累积区) <= 30;
+近期派发 := BARSLAST(派发区) <= 30;
+阶段转换牛 := SOS AND 强于大盘 AND 周线多头 AND 近期累积;
+阶段转换熊 := SOW AND 弱于大盘 AND 周线空头 AND 近期派发;
+
+{================ 事件首次触发去重 ================}
+PS_首次 := PS AND REF(PS,1)=0;
+SC_首次 := SC AND REF(SC,1)=0;
+AR_首次 := AR事件 AND REF(AR事件,1)=0;
+ST_首次 := ST AND REF(ST,1)=0;
+SPRING_首次 := SPRING AND REF(SPRING,1)=0;
+TEST_首次 := TEST AND REF(TEST,1)=0;
+SOS_首次 := SOS AND REF(SOS,1)=0;
+LPS_首次 := LPS AND REF(LPS,1)=0;
+JOC_首次 := JOC AND REF(JOC,1)=0;
+BU_首次 := BU AND REF(BU,1)=0;
+PSY_首次 := PSY AND REF(PSY,1)=0;
+BC_首次 := BC AND REF(BC,1)=0;
+派AR_首次 := 派AR事件 AND REF(派AR事件,1)=0;
+派ST_首次 := 派ST AND REF(派ST,1)=0;
+UT_首次 := UT事件 AND REF(UT事件,1)=0;
+UTAD_首次 := UTAD AND REF(UTAD,1)=0;
+SOW_首次 := SOW AND REF(SOW,1)=0;
+LPSY_首次 := LPSY AND REF(LPSY,1)=0;
+
+{================ 事件顺序校验 ================}
+SC距 := BARSLAST(SC_首次);
+AR事件距 := BARSLAST(AR_首次);
+ST距 := BARSLAST(ST_首次);
+SPRING距 := BARSLAST(SPRING_首次);
+TEST距 := BARSLAST(TEST_首次);
+SOS距 := BARSLAST(SOS_首次);
+LPS距 := BARSLAST(LPS_首次);
+BC距 := BARSLAST(BC_首次);
+派AR事件距 := BARSLAST(派AR_首次);
+派ST距 := BARSLAST(派ST_首次);
+UT距 := BARSLAST(UT_首次);
+UTAD距 := BARSLAST(UTAD_首次);
+SOW距 := BARSLAST(SOW_首次);
+LPSY距 := BARSLAST(LPSY_首次);
+
+有SC := COUNT(SC_首次,0) > 0;
+有ST := COUNT(ST_首次,0) > 0;
+有SPRING := COUNT(SPRING_首次,0) > 0;
+有TEST := COUNT(TEST_首次,0) > 0;
+有BC := COUNT(BC_首次,0) > 0;
+有UTAD := COUNT(UTAD_首次,0) > 0;
+
+AR事件_有序 := AR_首次 AND SC距 > AR事件距 AND SC距 <= 30;
+ST_有序 := ST_首次 AND AR事件距 > ST距 AND AR事件距 <= 60;
+
+SPRING_有序 := SPRING_首次 AND (
+    (有SC AND SC距 > SPRING距) OR
+    (有ST AND ST距 > SPRING距) OR
+    (NOT(有SC) AND NOT(有ST))
+);
+
+TEST_有序 := TEST_首次 AND SPRING距 > TEST距 AND SPRING距 <= 20;
+
+SOS_有序 := SOS_首次 AND (
+    (有SPRING AND SPRING距 > SOS距) OR
+    (有TEST AND TEST距 > SOS距) OR
+    (NOT(有SPRING) AND NOT(有TEST))
+);
+
+LPS_有序 := LPS_首次 AND SOS距 > LPS距 AND SOS距 <= 30;
+
+派AR_有序 := 派AR_首次 AND BC距 > 派AR事件距 AND BC距 <= 30;
+派ST_有序 := 派ST_首次 AND 派AR事件距 > 派ST距 AND 派AR事件距 <= 60;
+UTAD_有序 := UTAD_首次 AND UT距 > UTAD距 AND UT距 <= 30;
+
+SOW_有序 := SOW_首次 AND (
+    (有BC AND BC距 > SOW距) OR
+    (有UTAD AND UTAD距 > SOW距) OR
+    (NOT(有BC) AND NOT(有UTAD))
+);
+
+LPSY_有序 := LPSY_首次 AND SOW距 > LPSY距 AND SOW距 <= 30;
+
+{================ 时间周期与斐波那契窗口 ================}
+区间持续天数 := BARSLAST(TR有效 = 0);
+SC到SPRING天 := BARSLAST(SC_首次) - BARSLAST(SPRING_首次);
+SPRING到SOS天 := BARSLAST(SPRING_首次) - BARSLAST(SOS_首次);
+斐波窗口 := (SC到SPRING天 = 3 OR SC到SPRING天 = 5 OR SC到SPRING天 = 8 
+            OR SC到SPRING天 = 13 OR SC到SPRING天 = 21 OR SC到SPRING天 = 34);
+时间窗有效 := 区间持续天数 >= 20 AND 区间持续天数 <= 120;
+
+{================ 强信号组合 ================}
+强SPRING := SPRING_首次 AND SPRING_有序 AND 牛背离 AND 强于大盘;
+强UT := UT_首次 AND 熊背离 AND 弱于大盘;
+
+{================ 事件优先级树 ================}
+优先级牛 := IF(强SPRING, 1, IF(SOS_首次 AND SOS_有序, 2, 
+             IF(SPRING_首次 AND SPRING_有序, 3, 
+             IF(LPS_首次 AND LPS_有序, 4, 
+             IF(TEST_首次 AND TEST_有序, 5, 
+             IF(ST_首次 AND ST_有序, 6, 0))))));
+
+优先级熊 := IF(强UT, 1, IF(SOW_首次 AND SOW_有序, 2, 
+             IF(UTAD_首次 AND UTAD_有序, 3, 
+             IF(LPSY_首次 AND LPSY_有序, 4, 
+             IF(派ST_首次 AND 派ST_有序, 5, 0)))));
+
+{================ 信号质量评分(后台) ================}
+量能分 := IF(V > VMA * 1.5, 100, IF(V > VMA, 70, IF(缩量, 50, 40)));
+位置分牛 := IF(低位区, 100, IF(区间位置 < 50, 70, 30));
+位置分熊 := IF(高位区, 100, IF(区间位置 > 50, 70, 30));
+趋势分牛 := IF(周线多头, 100, IF(周线震荡, 60, 20));
+趋势分熊 := IF(周线空头, 100, IF(周线震荡, 60, 20));
+动量分牛 := IF(ADX值 > 25 AND PDI > MDI, 100, IF(MACD多头, 70, 30));
+动量分熊 := IF(ADX值 > 25 AND MDI > PDI, 100, IF(MACD空头, 70, 30));
+共振分 := IF(强于大盘, 100, 50);
+VSA分牛 := IF(VSA买信号, 100, 40);
+VSA分熊 := IF(VSA卖信号, 100, 40);
+
+评分牛原 := 量能分*0.15 + 位置分牛*0.15 + 趋势分牛*0.15 
+           + 动量分牛*0.15 + 共振分*0.10 + VSA分牛*0.15 
+           + IF(斐波窗口, 15, 0);
+评分熊原 := 量能分*0.15 + 位置分熊*0.15 + 趋势分熊*0.15 
+           + 动量分熊*0.15 + 共振分*0.10 + VSA分熊*0.15 
+           + IF(斐波窗口, 15, 0);
+
+评分牛 := MIN(100, MAX(0, 评分牛原));
+评分熊 := MIN(100, MAX(0, 评分熊原));
+
+{================ 风险回报比(后台) ================}
+止损位 := C - ATR1 * 2;
+止盈位 := C + ATR1 * 4;
+风险值 := C - 止损位;
+回报值 := 止盈位 - C;
+风险回报比 := IF(风险值 > 0, 回报值 / 风险值, 0);
+风险回报优 := 风险回报比 >= 2;
+
+{================ 信号去重 ================}
+供需转强显 := 供需转强预警 AND COUNT(供需转强预警, DEDUP) <= 1;
+供需转弱显 := 供需转弱预警 AND COUNT(供需转弱预警, DEDUP) <= 1;
+供需底背显 := 供需底背预警 AND COUNT(供需底背预警, DEDUP) <= 1;
+供需顶背显 := 供需顶背预警 AND COUNT(供需顶背预警, DEDUP) <= 1;
+供需底确认显 := 供需底确认 AND COUNT(供需底确认, DEDUP) <= 1;
+供需顶确认显 := 供需顶确认 AND COUNT(供需顶确认, DEDUP) <= 1;
+阶段转换牛显 := 阶段转换牛 AND COUNT(阶段转换牛, DEDUP) <= 1;
+阶段转换熊显 := 阶段转换熊 AND COUNT(阶段转换熊, DEDUP) <= 1;
+SR互换上显 := SR互换上 AND COUNT(SR互换上, DEDUP) <= 1;
+SR互换下显 := SR互换下 AND COUNT(SR互换下, DEDUP) <= 1;
+
+{================ 部分互斥 ================}
+SPRING显 := SPRING_首次 AND 强SPRING = 0;
+UT显 := UT_首次 AND 强UT = 0 AND UTAD_首次 = 0;
+
+SC显 := SC_首次 AND PS_首次 = 0;
+PS显 := PS_首次 AND SC_首次 = 0;
+BC显 := BC_首次 AND PSY_首次 = 0;
+PSY显 := PSY_首次 AND BC_首次 = 0;
+
+SOS显 := SOS_首次 AND SOW_首次 = 0;
+SOW显 := SOW_首次 AND SOS_首次 = 0;
+
+TEST显 := TEST_首次 AND SPRING_首次 = 0;
+ST显 := ST_首次 AND TEST_首次 = 0 AND SPRING_首次 = 0;
+AR显 := AR_首次 AND ST_首次 = 0;
+LPS显 := LPS_首次 AND BU_首次 = 0;
+JOC显 := JOC_首次 AND BU_首次 = 0;
+BU显 := BU_首次 AND JOC_首次 = 0;
+派AR显 := 派AR_首次 AND 派ST_首次 = 0;
+派ST显 := 派ST_首次 AND BC_首次 = 0;
+LPSY显 := LPSY_首次 AND SOW_首次 = 0;
+UTAD显 := UTAD_首次 AND 强UT = 0 AND UT_首次 = 0;
+
+{================ 可视化(定稿：干净版) ================}
+
+{--- 背景层 ---}
+DRAWBAND(C, RGB(80,30,00), 区间中轴, RGB(30,80,00));
+DRAWKLINE(HIGH, OPEN, LOW, CLOSE);
+
+{ 交易区间 }
+STICKLINE(TR有效, 区间上沿, 区间上沿, 3, 0), COLORYELLOW;
+STICKLINE(TR有效, 区间下沿, 区间下沿, 3, 0), COLORYELLOW;
+STICKLINE(TR有效, 区间中轴, 区间中轴, 1, 0), COLORWHITE;
+STICKLINE(TR有效=0, 区间上沿, 区间上沿, 1, 0), COLORGRAY;
+STICKLINE(TR有效=0, 区间下沿, 区间下沿, 1, 0), COLORGRAY;
+
+{--- 主图线 ---}
+STICKLINE(VWAP20 > 0, VWAP20, VWAP20, 1, 0), COLORWHITE;
+STICKLINE(小溪 > 0, 小溪, 小溪, 1, 0), COLORCYAN;
+STICKLINE(冰线 > 0, 冰线, 冰线, 1, 0), COLORMAGENTA;
+
+{--- 时间窗标记：仅标在 SPRING 当日 ---}
+时间窗条件 := 斐波窗口 AND SPRING_首次;
+STICKLINE(时间窗条件, H, L, 0, 0), COLORYELLOW;
+
+{--- 目标位：60天内只显示一次 ---}
+SOS目标显示 := SOS_首次 AND SOS_有序 AND COUNT(SOS_首次 AND SOS_有序, 60) = 1;
+SOW目标显示 := SOW_首次 AND SOW_有序 AND COUNT(SOW_首次 AND SOW_有序, 60) = 1;
+DRAWTEXT(SOS目标显示, SOS目标位, '目标'), COLORRED;
+DRAWTEXT(SOW目标显示, SOW目标位, '目标'), COLORGREEN;
+
+{--- 累积阶段(下方) ---}
+DRAWTEXT(PS显, L - OFF*1.5, 'PS'), COLORRED;
+DRAWTEXT(SC显, L - OFF*2.1, 'SC'), COLORRED;
+DRAWTEXT(AR显 AND AR事件_有序, L - OFF*1.0, 'AR'), COLORRED;
+DRAWTEXT(ST显 AND ST_有序, L - OFF*2.7, 'ST'), COLORYELLOW;
+DRAWTEXT(TEST显 AND TEST_有序, L - OFF*2.1, 'TEST'), COLORYELLOW;
+DRAWTEXT(SPRING显, L - OFF*1.5, 'SPRING'), COLORMAGENTA;
+DRAWTEXT(SOS显 AND SOS_有序, L - OFF*3.3, 'SOS'), COLORRED;
+DRAWTEXT(LPS显 AND LPS_有序, L - OFF*3.3, 'LPS'), COLORYELLOW;
+DRAWTEXT(JOC显, L - OFF*3.9, 'JOC'), COLORRED;
+DRAWTEXT(BU显, L - OFF*3.9, 'BU'), COLORYELLOW;
+
+{--- 派发阶段(上方) ---}
+DRAWTEXT(PSY显, H + OFF*1.5, 'PSY'), COLORGREEN;
+DRAWTEXT(BC显, H + OFF*2.1, 'BC'), COLORGREEN;
+DRAWTEXT(派AR显 AND 派AR_有序, H + OFF*1.0, 'AR落'), COLORGREEN;
+DRAWTEXT(派ST显 AND 派ST_有序, H + OFF*2.7, 'ST'), COLORGREEN;
+DRAWTEXT(UT显, H + OFF*1.5, 'UT'), COLORCYAN;
+DRAWTEXT(UTAD显 AND UTAD_有序, H + OFF*3.9, 'UTAD'), COLORGREEN;
+DRAWTEXT(SOW显 AND SOW_有序, H + OFF*3.3, 'SOW'), COLORGREEN;
+DRAWTEXT(LPSY显 AND LPSY_有序, H + OFF*3.3, 'LPSY'), COLORGREEN;
+DRAWTEXT(放量滞涨, H + OFF*1.0, '滞涨'), RGB(255,165,0);
+
+{--- 强信号 ---}
+DRAWTEXT(强SPRING, L - OFF*4.6, '★强SPRING'), COLORMAGENTA;
+DRAWTEXT(强UT, H + OFF*4.6, '★强UT'), COLORCYAN;
+
+{--- 阶段转换 ---}
+DRAWTEXT(阶段转换牛显, L - OFF*5.2, '转牛'), COLORRED;
+DRAWTEXT(阶段转换熊显, H + OFF*5.2, '转熊'), COLORGREEN;
+
+{--- 支撑阻力互换 ---}
+DRAWTEXT(SR互换上显, L - OFF*2.8, 'SR上'), COLORRED;
+DRAWTEXT(SR互换下显, H + OFF*2.8, 'SR下'), COLORGREEN;
+
+{--- 周线背景 ---}
+DRAWTEXT(周线多头 AND SOS目标显示, L - OFF*4.2, '周多'), COLORRED;
+DRAWTEXT(周线空头 AND SOW目标显示, H + OFF*4.2, '周空'), COLORGREEN;
+
+{--- 背离确认 ---}
+DRAWTEXT(牛确认, L - OFF*0.8, '牛确认'), COLORRED;
+DRAWTEXT(熊确认, H + OFF*0.8, '熊确认'), COLORGREEN;
+
+{--- 供需确认(去重 + 缩小偏移) ---}
+DRAWTEXT(供需底确认显, L - OFF*2.4, '底确认'), COLORRED;
+DRAWTEXT(供需顶确认显, H + OFF*2.4, '顶确认'), COLORGREEN;
+
+{--- 派发区红色竖条 ---}
+STICKLINE(派发区, H + OFF*0.1, L - OFF*0.1, 0.5, 0), COLORRED;

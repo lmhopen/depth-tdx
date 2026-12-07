@@ -1,0 +1,7 @@
+{参数: CCC(5,6,5); EW(14,15,14); WWW(17,18,17); DDD(1,2,1)}
+{名称: 操作线上证指}
+操作线:=(HHV(HIGH,EW)-LLV(LOW,EW))/EMA((CLOSE-LLV(LOW,EW)),WWW);
+
+{胜率:88.89,收益:52.19 NODRAW;}
+{多头买入(买开)} ENTERLONG:操作线>CCC ;
+{多头卖出(卖平)} EXITLONG: 操作线<DDD;

@@ -1,0 +1,14 @@
+{名称: 年化收益倍数}
+{===== 累计收益倍数 + 年化 =====}
+{画线方法：副图   周期：季线(日线/月线同样可用)}
+首收:=REF(C,BARSCOUNT(C)-1);
+倍数:C/首收,COLOREED322,LINETHICK2;
+
+基准线:1,COLOR6B5038,DOTLINE;
+两倍:2,COLOR03B7FF,DOTLINE;
+半倍:0.5,COLOR7CD026,DOTLINE;
+
+年化:=IF((DATE-REF(DATE,BARSCOUNT(C)-1))>0,
+        (POW(C/首收,10000/(DATE-REF(DATE,BARSCOUNT(C)-1)))-1)*100, 0);
+DRAWTEXT_FIX(1,0.01,0.02,0,'当前 '+CON2STR(C/首收,2)+' 倍'),COLOREED322;
+DRAWTEXT_FIX(1,0.01,0.18,0,'年化 '+CON2STR(年化,2)+'%'),COLOR03B7FF;

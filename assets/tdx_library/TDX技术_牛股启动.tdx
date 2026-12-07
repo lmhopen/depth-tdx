@@ -1,0 +1,16 @@
+{名称: 牛股启动}
+{公式名称: 呯凡牛股启动
+公式描述: 
+无参数
+公式类型: 技术指标公式-大势型
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:无
+公式源码:}
+X_1:=CLOSE/REF(CLOSE,1)>1.048 AND CLOSE=HIGH AND BETWEEN(FORCAST(VOL,4),0.2*FORCAST(VOL,12),2.1*FORCAST(VOL,12));
+拉升:FILTER(X_1,28)*100 AND LOW>REF(CLOSE,1)*0.93,COLORRED;

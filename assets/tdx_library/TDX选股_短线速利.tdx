@@ -1,0 +1,6 @@
+{名称: 短线速利}
+AA:=LLV(LOW,34);
+BB:=HHV(HIGH,30);
+DD:=(EMA(((CLOSE-AA)/(BB-AA))*(4),4))*(25);
+暗筹:=(((DD-LLV(DD,21))/(HHV(DD,21)-LLV(DD,21)))*(4))*(25) COLORBLUE;
+短线速利:COUNT(暗筹>88,7)<5 AND EVERY(暗筹>98,2) AND C/O<1.003;

@@ -1,0 +1,10 @@
+{名称: 牛熊提示}
+价量:=3*SMA((CLOSE-LLV(LOW,27))/(HHV(HIGH,27)-LLV(LOW,27))*100,5,1)
+-2*SMA(SMA((CLOSE-LLV(LOW,27))/(HHV(HIGH,27)-LLV(LOW,27))*100,5,1),3,1),RGBX5E0093;
+{主线:(((价量-LLV(价量,27))/(HHV(价量,27)-LLV(价量,27)))*(4))*(25),COLORRED;}
+
+快线:=(((价量-LLV(价量,9))/(HHV(价量,9)-LLV(价量,9)))*(4))*(25),COLORWHITE;
+
+DRAWGBK_DIV(快线>0 AND 快线>REF(快线,1) OR 快线=100,RGB(255,0,0),RGB(255,0,0),3,0);
+DRAWGBK_DIV((快线>0 AND 快线>REF(快线,1) OR 快线=100)=0,RGB(0,255,0),RGB(0,255,0),3,0);
+线:(((价量-LLV(价量,9))/(HHV(价量,9)-LLV(价量,9)))*(4))*(25),COLORWHITE;

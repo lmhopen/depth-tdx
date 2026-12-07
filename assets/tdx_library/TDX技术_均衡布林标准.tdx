@@ -1,0 +1,31 @@
+{参数: N(2,300,2); K(2,300,2); P(2,300,2)}
+{名称: 均衡布林标准}
+{均衡布林; BY DRAWNULL.创制并声明版权}
+{参数设置: N(2,300;6);K(2,300;12);P(2,300;24);}
+{参数说明:N--顶线微调;K--中线微调;P--底线微调;}
+{原理与性能: 以“时长差异抽样”模拟“三总体抽样”;采用常规标准差算法}
+{以长、中、短 三个周期的均线及标准差通过有机结合;兼具积极、中庸、稳健}
+{有动态与均衡特性;支压作用明显;适应次新股;对当前及短未来具指导意义}
+BG:=BARSCOUNT(C)+2;
+NB:=IF(BG<N,BG,N);
+KB:=IF(BG<K,BG,K);
+PB:=IF(BG<P,BG,P);
+MN:=SUM(C,NB)/SUM(1,NB);
+MN2:=SUM(C*C,NB)/SUM(1,NB);
+MK:=SUM(C,KB)/SUM(1,KB);
+MK2:=SUM(C*C,KB)/SUM(1,KB);
+MP:=SUM(C,PB)/SUM(1,PB);
+MP2:=SUM(C*C,PB)/SUM(1,PB);
+MA_S:=POW(MN*MK*MP,1/3);
+XZN:=NB/(NB-1);
+XZK:=KB/(KB-1);
+XZP:=PB/(PB-1);
+SD1:=(MN2-MN*MN)*XZN;
+SD2:=(MK2-MK*MK)*XZK;
+SD3:=(MP2-MP*MP)*XZP;
+SD:=SQRT((SD1+SD2+SD3)/3);
+顶线:MA_S+2*SD;
+强线:MA_S+SD;
+中线:MA_S;
+弱线:MA_S-SD;
+底线:MA_S-2*SD;

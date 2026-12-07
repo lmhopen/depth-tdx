@@ -1,0 +1,43 @@
+{名称: 价值投资专用}
+{可以知道个股上市以来涨了多少}
+TT:=BARSCOUNT(O);
+年:=REF(YEAR,TT);
+月:=REF(MONTH,TT);
+日:=REF(DAY,TT);
+
+
+上市当天大盘价:=REF("999999 $ C",TT);
+
+
+
+上市日期:=年*10000+月*100+日;
+
+个股上市年限:YEAR-年,NODRAW;
+个股上市收盘:IF(ABS(REF(C,TT))<=0,1,REF(C,TT)),NODRAW;
+
+{股票上市以来到今日,大盘涨了多少倍}
+大盘涨幅:("999999 $ C")/上市当天大盘价;
+
+
+
+
+{个股上市当日收盘价如果为负,则改为正数}
+
+{个股涨幅:IF(个股上市收盘<=0,ABS(个股上市收盘)+C,C/个股上市收盘);}
+个股涨价:IF(个股上市收盘<=0,ABS(个股上市收盘)+C,C-个股上市收盘),NODRAW;
+
+
+
+平均年涨几元:个股涨价/个股上市年限,NODRAW;
+
+个股涨幅%:(C-个股上市收盘)/个股上市收盘*100;
+平均每年涨幅%:个股涨幅%/个股上市年限,NODRAW;
+
+{上市以来涨幅:C/上市当天收盘价;};
+
+
+STICKLINE(IF(平均年涨几元>0,1,0) AND CURRBARSCOUNT=5,0,10,11,-1),COLORWHITE;
+STICKLINE(IF(平均年涨几元<=0,1,0) AND CURRBARSCOUNT=5,0,10,11,-1),COLORWHITE;
+
+STICKLINE(IF(平均年涨几元>0,1,0) AND CURRBARSCOUNT=5,0,平均年涨几元,10,0),COLORRED;
+STICKLINE(IF(平均年涨几元<=0,1,0) AND CURRBARSCOUNT=5,0,平均年涨几元,10,0),COLORGREEN;

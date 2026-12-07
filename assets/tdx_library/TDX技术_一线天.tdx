@@ -1,0 +1,25 @@
+{名称: 一线天}
+{公式名称: 一线天 幅图
+公式描述: 
+无参数
+公式类型: 技术指标公式-其他系
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:无
+公式源码:}
+一线天G:EMA(((2*CLOSE+HIGH+LOW)/4-LLV(LOW,5))/(HHV(HIGH,4)-LLV(LOW,5))*100,4);
+一线天H:EMA(0.667*REF(一线天G,1)+0.333*一线天G,2);
+DRAWBAND(一线天G,RGB(250,10,10),一线天H,RGB(10,200,10));
+一线天A:EMA(EMA(SLOPE(EMA(DRAWNULL+EMA(SLOPE(DRAWNULL,13),5)*5,21)*1.2,2)*5+EMA(DRAWNULL+EMA(SLOPE(DRAWNULL,13),5)*5,21)*1.2,3),3),COLORWHITE;
+一线天B:IF(一线天A>REF(一线天A,1),一线天A,DRAWNULL),COLORRED,LINETHICK3;
+X_1:=ATAN((EMA(CLOSE,5)/REF(EMA(CLOSE,5),1)-1)*100)*180/3.1416;
+X_2:=IF(X_1>0,X_1,X_1);
+X_3:=X_2>REF(X_2,1) AND X_2<=(-40);
+DRAWICON(X_3,一线天A*0.97,1);
+一线天公式:20,COLORRED;
+DRAWICON(CROSS(一线天G,一线天H) AND 一线天G<30,20,7);

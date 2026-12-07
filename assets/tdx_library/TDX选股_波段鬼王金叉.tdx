@@ -1,0 +1,8 @@
+{参数: EQ(8,10,8); SSS(5,7,5); BDW(11,13,11); SSS2(4,6,4)}
+{名称: 波段鬼王金叉}
+VAR26:=(CLOSE-LLV(LOW,EQ))/(HHV(HIGH,EQ)-LLV(LOW,EQ))*100;
+VAR28:=SMA(VAR26,SSS,1);
+波段王:= SMA(VAR28,SSS2,1);
+抄底:波段王<BDW;
+
+{胜率:88.89,NODRAW;};

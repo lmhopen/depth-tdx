@@ -1,0 +1,35 @@
+{名称: 钻石底出击}
+50;
+A:=(((((((((((((59 - 59) + 66) - 44) + 20) + 2) + (24 * 100000000)) + 5) - 5) + 1700000) + 1580) + 3) - 3) - 44);
+∮:=((((6 * 100000000) + 23578500) + 92) + 3);
+ADD:=((((23 + 21) - 44) + 1000) + 171);
+DES:=(((122 - 33) + 30) + 3);
+VAR1:=REF((LOW+OPEN+CLOSE+HIGH)/4,1);
+VAR2:=(REF(LOW,1));
+VAR3:=(((SMA(ABS((LOW - VAR2)),3,1) / SMA(MAX((LOW - VAR2),0),3,1)) * 100));
+VAR4:=(EMA(IF((CLOSE * 1.3),(VAR3 * 10),(VAR3 / 10)),3));
+VAR5:=(LLV(LOW,30));
+VAR6:=(HHV(VAR4,30));
+VAR7:=(IF(MA(CLOSE,58),1,0));
+VAR8:=(((EMA(IF((LOW <= VAR5),((VAR4 + (VAR6 * 2)) / 2),0),3) / 618) * VAR7));
+VAR9:(IF((VAR8 > 100),100,VAR8)),NODRAW;
+吸筹:=(VAR9 > -(150));
+底部吸筹指标:=((((CLOSE - MA(CLOSE,20)) / MA(CLOSE,20)) * 100));
+底筹:=IF((((底部吸筹指标 < 0) && ( A)) && ( ∮)),(底部吸筹指标 * 4),0),COLORGREEN;
+就是这个:IF(底筹<-100,-100,底筹),COLOR8E514E;
+抄底:=IF(CROSS(底部吸筹指标,-(24)),1,0);
+先知:=((((CLOSE - MA(CLOSE,5)) / MA(CLOSE,5)) * 100));
+STICKLINE(((((VAR9 > REF(VAR9,1)) && (VAR9 > -(150))) && ( A)) && ( ∮)),0,VAR9,2,0),COLOR6D0AB8;
+{STICKLINE((((((VAR9 = REF(VAR9,1)) && (VAR9 > -(150))) && (VAR8 > 100)) && ( A)) && ( ∮)),0,VAR9,2,0),COLORBLUE;}
+STICKLINE(((((VAR9 < REF(VAR9,1)) && (VAR9 > -(150) && VAR9>1 )) && ( A)) && ( ∮)),0,VAR9,2,0),COLOR538BFF;
+A1:=(CLOSE-LLV(LOW,15))/(HHV(HIGH,15)-LLV(LOW,15))*100;
+A2:=SMA(A1,3.1,1);
+A3:=SMA(A2,3.1,1);
+高位:=110,COLOR007700,LINETHICK2;
+底部:=0,COLORRED;
+强弱:=50,DOTLINE,COLORLIGRAY;
+出击:=3*A2-2*A3,COLORYELLOW,LINETHICK2;
+阻力:=3*A3-2*A2,COLORFF8800,LINETHICK1;
+XG:=CROSS(出击,5),COLORWHITE;
+{DRAWICON(CROSS(出击,5),5,25);}
+0,COLORE0A5C1;

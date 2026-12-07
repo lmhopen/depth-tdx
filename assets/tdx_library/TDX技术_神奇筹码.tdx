@@ -1,0 +1,4 @@
+{参数: SQ(8,15,8)}
+{名称: 神奇筹码}
+神奇筹码:EMA(100*(CLOSE-LLV(LOW,34))/(HHV(HIGH,34)-LLV(LOW,34)),3),COLORDEBC56;
+XG:神奇筹码<SQ;

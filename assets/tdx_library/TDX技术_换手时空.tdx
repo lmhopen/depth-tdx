@@ -1,0 +1,64 @@
+{名称: 换手时空}
+{DRAWGBK(H>=L,RGB(0,0,0),RGB(0,0,1),0,0,0);}
+STICKLINE(1,50,50,10,0),COLORBLACK;
+实换:V/(FINANCE(46)/100)*100,COLORBROWN,NODRAW;
+实盘:FINANCE(46)/100000000,COLORBROWN,NODRAW;
+实值:C*FINANCE(46)/100000000,COLORBROWN,NODRAW;
+
+{宏观层面：换手体系的骨架切换,周期格局的改变。以固定换手额度划分换手切片;顺推闭合TJ代表单份换手切片完成的切点;顺推时长：单份换手切片走完消耗的K线数量;顺推时高：相邻两次切片时长的差值;顺推奇点：识别切片周期规格发生突变的格局拐点,属于尺间宏观信号。}
+目标换手:=FINANCE(46)/100;
+顺推次数:=INTPART(SUM(V,0)/(FINANCE(46)/100));
+顺推闭合TJ:=IF(BARSCOUNT(C)=0,0,顺推次数<>REF(顺推次数,1));
+顺推时长:=VALUEWHEN(顺推闭合TJ,IF(SUM(顺推闭合TJ,0)=1,BARSLAST(BARSCOUNT(C)=0)+1,BARSLAST(REF(顺推闭合TJ,1))+1));
+顺推时高:=VALUEWHEN(顺推闭合TJ,REF(顺推时长,1)-顺推时长);
+顺推时变%:IF(顺推闭合TJ,(顺推时长-REF(顺推时长,1))/REF(顺推时长,1)*100,DRAWNULL),COLORWHITE,NODRAW;
+顺推存量%:(SUM(V,0)-顺推次数*目标换手)/FINANCE(46)*10000,COLORWHITE,NODRAW;
+顺推溢量%:VALUEWHEN(顺推闭合TJ,顺推存量%),COLORWHITE,NODRAW;
+
+{微观层面：逆周、逆差、逆速,成交量等属于切片内部脉动。另外“取每一轮切片内极值做算术平均生成的常态参照”仅适合逆差、逆速、量能!!!}
+逆推时长:=SUMBARS(V,FINANCE(46)/100);
+逆差:=ABS(REF(逆推时长,1)-逆推时长);
+宏观高差:=SUM(IF(顺推闭合TJ,HHV(逆差,顺推时长),DRAWNULL),0)/顺推次数;
+微观高差:=VALUEWHEN(顺推闭合TJ,HHV(逆差,顺推时长));
+
+逆速:=逆差/REF(逆推时长,1)*100;
+宏观高速:=SUM(IF(顺推闭合TJ,HHV(逆速,顺推时长),DRAWNULL),0)/顺推次数;
+微观高速:=VALUEWHEN(顺推闭合TJ,HHV(逆速,顺推时长));
+
+量基:=V/CONST(HHV(V,0))*100;
+宏观高量:=SUM(IF(顺推闭合TJ,HHV(量基,顺推时长),DRAWNULL),0)/顺推次数;
+微观高量:=VALUEWHEN(顺推闭合TJ,HHV(量基,顺推时长));
+
+{底层填充}
+{DRAWBAND(宏观高速,RGB(100,100,100),0,RGB(100,100,100));
+DRAWBAND(宏观高差,RGB(50,50,50),0,RGB(50,50,50));
+DRAWBAND(-100,RGB(50,50,50),宏观高量-100,RGB(50,50,50));}
+STICKLINE(顺推闭合TJ,-100,0,0,-1),COLORGRAY;
+
+{量能柱状图}
+STICKLINE(1,-100,量基-100,1,1),COLORGRAY;
+STICKLINE(微观高量<宏观高量 AND 量基>=微观高量,-100,量基-100,1,0),COLORRED;
+STICKLINE(量基>宏观高量,-100,量基-100,1,0),COLORMAGENTA;
+STICKLINE(微观高量>宏观高量 AND 量基>=微观高量,-100,量基-100,1,0),COLORYELLOW;
+
+{差速锁柱状图}
+STICKLINE(1,0,逆差,3,1),COLORGREEN;
+STICKLINE(微观高差<宏观高差 AND 逆差>微观高差,0,逆差,3,0),COLORRED;
+STICKLINE(逆差>宏观高差,0,逆差,3,0),COLORMAGENTA;
+STICKLINE(微观高差>宏观高差 AND 逆差>=微观高差,0,逆差,3,0),COLORYELLOW;
+
+
+STICKLINE(1,0,逆速,0,1),COLORGREEN;
+STICKLINE(微观高速<宏观高速 AND 逆速>微观高速,0,逆速,0,0),COLORRED;
+STICKLINE(逆速>宏观高速,0,逆速,0,0),COLORMAGENTA;
+STICKLINE(微观高速>宏观高速 AND 逆速>=微观高速,0,逆速,0,0),COLORYELLOW;
+
+{其他类目}
+NOTEXT_逆推时长:逆推时长,COLORWHITE;
+NOTEXT_存量:顺推存量%-100,COLORWHITE;
+NOTEXT_溢量:=顺推溢量%-100,COLORWHITE;
+
+NOTEXT_1:微观高差,COLORWHITE;
+DRAWNUMBER(顺推闭合TJ AND 顺推时变%>0,-5,INTPART(顺推时变%)),COLORRED;
+DRAWNUMBER(顺推闭合TJ AND 顺推时变%=0,-5,INTPART(顺推时变%)),COLORWHITE;
+DRAWNUMBER(顺推闭合TJ AND 顺推时变%<0,-5,INTPART(顺推时变%)),COLORGREEN;

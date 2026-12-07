@@ -1,0 +1,6 @@
+{名称: 多维资金共振X}
+黑牛:=(C-MA(C,25))/MA(C,25)*100;
+VARQS7:=MA(黑牛,17)+MA(黑牛,17)-REF(MA(黑牛,17),1);
+VARQS8:=IF(MA(黑牛,17)< VARQS7,VARQS7,MA(黑牛,17));
+行情转:=VARQS8-(EMA(黑牛,17)-VARQS8)*0.98;
+XG:CROSS(黑牛,行情转) AND 黑牛>REF(黑牛,1) AND 行情转< REF(行情转,5);

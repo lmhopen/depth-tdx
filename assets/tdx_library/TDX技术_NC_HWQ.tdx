@@ -1,0 +1,37 @@
+{参数: N(1,100,1); N2(1,100,1)}
+{名称: NC_HWQ}
+{公式名称: NC_HWQ
+公式描述: 2017
+参数数量: 2
+参数1: N, 最小: 1, 最大: 100, 缺省: 20
+参数2: N2, 最小: 1, 最大: 100, 缺省: 10
+公式类型: 技术指标公式-其他类型
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:
+请设置计算参数:
+N2: DRAWNULL
+用法注释:无
+公式源码:}
+X_1:=IF(FINANCE(3)=0,N2*2/3,N2);
+X_2:=(HHV(HIGH,N)-LLV(LOW,N))/CONST(HHV(HHV(HIGH,3*N)-LLV(LOW,3*N),0))*100;
+POWER:X_2/100;
+INDEXPOW:(HHV(INDEXC,N)-LLV(INDEXC,N))/CONST(HHV(HHV(INDEXC,3*N)-LLV(INDEXC,3*N),0));
+X_3:=X_2<=X_1;
+X_4:=X_2>X_1;
+X_5:=X_2>X_1 AND MA(CLOSE,5)>MA(CLOSE,10);
+X_6:=X_2>X_1 AND MA(CLOSE,5)<=MA(CLOSE,10);
+DVIB:REF(X_3,1);
+DDUO:REF(X_5,1);
+DKON:REF(X_6,1);
+DPOW:REF(POWER,1);
+DIND:REF(INDEXPOW,1);
+DH:REF(HIGH,1);
+DL:REF(LOW,1);
+DC:REF(CLOSE,1);
+DO:REF(OPEN,1);
+DV:REF(VOL,1);

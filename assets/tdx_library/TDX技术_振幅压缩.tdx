@@ -1,0 +1,6 @@
+{名称: 振幅压缩}
+振幅:(H-L)/REF(C,1)*100,COLORWHITE;
+可交易:=IF(H>L,振幅,100);
+年低:LLV(可交易,250),COLORYELLOW;
+压缩:可交易<=年低 AND 可交易<100 AND C>MA(C,20),NODRAW;
+DRAWICON(压缩,振幅*1.35,1);

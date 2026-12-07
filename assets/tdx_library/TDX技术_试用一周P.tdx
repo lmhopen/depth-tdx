@@ -1,0 +1,26 @@
+{名称: 试用一周P}
+{公式名称: 试用一周
+公式描述: 
+无参数
+公式类型: 技术指标公式-其他类型
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:囖
+公式源码:}
+X_1:=EMA(CLOSE,12)-EMA(CLOSE,26);
+X_2:=EMA(X_1,9);
+X_3:=(X_1-X_2)*2;
+X_4:=ABS(((3.48*CLOSE+HIGH+LOW)/4-EMA(CLOSE,20))/EMA(CLOSE,20));
+X_5:=DMA((2.15*CLOSE+LOW+HIGH)/4,X_4);
+X_6:=EMA(COST(80),10);
+X_7:=EMA(X_5,200)*1.118;
+X_8:=NOT(NAMELIKE(1) OR NAMELIKE(2) OR CODELIKE(3));
+X_9:=(MAX(EMA(COST(80),10),EMA(X_5,200)*1.118)-MIN(EMA(COST(80),10),EMA(X_5,200)*1.118))/MIN(EMA(COST(80),10),EMA(X_5,200)*1.118)*100;
+X_10:=X_9<=2.1 AND LOW<=EMA(X_5,200)*1.118 AND CLOSE>=EMA(X_5,200)*1.118 AND LOW<=EMA(COST(80),10) AND CLOSE>=EMA(COST(80),10);
+X_11:=IF(DATE<1200121,1,1);
+XG2:(X_10 AND X_1>X_2 AND X_3>0 AND CLOSE>=OPEN)*X_11;

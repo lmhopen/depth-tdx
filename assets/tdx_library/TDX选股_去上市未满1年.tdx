@@ -1,0 +1,3 @@
+{参数: KKKKK(1,1000,1)}
+{名称: 去上市未满1年}
+XG:BARSCOUNT(C)>KKKKK;

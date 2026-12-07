@@ -49,7 +49,24 @@ pub fn restore_examples() -> usize {
     for &(f, src) in EXAMPLES {
         if !d.join(f).exists() && std::fs::write(d.join(f), src).is_ok() { n += 1; }
     }
+    n + write_missing_library(&d)
+}
+
+/// The bundled Tongdaxin formulas, only the ones no file of that name exists for.
+fn write_missing_library(d: &Path) -> usize {
+    let mut n = 0;
+    for &(f, src) in crate::tdx_library::LIBRARY {
+        if !d.join(f).exists() && std::fs::write(d.join(f), src).is_ok() { n += 1; }
+    }
     n
+}
+
+/// Installs the bundled library once; a marker keeps a set the user deleted from coming back.
+fn install_library(d: &Path) {
+    let marker = d.join(".tdx_library");
+    if marker.exists() { return; }
+    write_missing_library(d);
+    let _ = std::fs::write(marker, crate::tdx_library::LIBRARY.len().to_string());
 }
 
 /// The indicators folder; created on first use with the type declarations and one example.
@@ -59,6 +76,7 @@ pub fn dir() -> Option<PathBuf> {
         std::fs::create_dir_all(&d).ok()?;
         for &(f, src) in EXAMPLES { let _ = std::fs::write(d.join(f), src); }
     }
+    install_library(&d);
     // always ours: a newer build's types replace the old ones
     if std::fs::read_to_string(d.join("depth.d.ts")).ok().as_deref() != Some(DTS) { let _ = std::fs::write(d.join("depth.d.ts"), DTS); }
     Some(d)
@@ -319,6 +337,22 @@ const EXAMPLES: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The bundled library lands in a fresh folder once, and a deleted file stays deleted.
+    #[test]
+    fn bundled_library_installs_once() {
+        let d = std::env::temp_dir().join(format!("depth_lib_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        install_library(&d);
+        let first = crate::tdx_library::LIBRARY[0].0;
+        assert!(d.join(first).exists());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), crate::tdx_library::LIBRARY.len() + 1);
+        std::fs::remove_file(d.join(first)).unwrap();
+        install_library(&d);
+        assert!(!d.join(first).exists(), "the marker keeps a deleted formula deleted");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn bars(n: usize) -> Vec<Bar> {
         (0..n).map(|i| {

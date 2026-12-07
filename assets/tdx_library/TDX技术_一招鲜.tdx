@@ -1,0 +1,5 @@
+{参数: YZX(9,14,9)}
+{名称: 一招鲜}
+VAR1:=REF(CLOSE,2); 
+趋势线:SMA(MAX(CLOSE-VAR1,0),7,1)/SMA(ABS(CLOSE-VAR1),7,1)*100;
+XG:趋势线<YZX;

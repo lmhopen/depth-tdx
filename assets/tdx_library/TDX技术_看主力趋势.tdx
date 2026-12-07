@@ -1,0 +1,5 @@
+{参数: KZL(4,10,4)}
+{名称: 看主力趋势}
+A1:=REF(CLOSE,2);
+A2:=SMA(MAX(CLOSE-A1,0),7,1)/SMA(ABS(CLOSE-A1),7,1)*100;
+XG:A2<KZL;

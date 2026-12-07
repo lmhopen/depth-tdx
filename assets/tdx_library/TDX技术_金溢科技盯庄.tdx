@@ -1,0 +1,10 @@
+{参数: ZS(-21,-20,-20); SQW(94,95,94); EL(50,51,50); SW(17,18,17); E1(45,46,45); DING(-22,-21,-21)}
+{名称: 金溢科技盯庄}
+VAR5:=3*SMA((OPEN-LLV(LOW,SQW))/(HHV(HIGH, SQW)-LLV(LOW,SQW))*100, EL, 1)-2*SMA(SMA((OPEN-LLV(LOW,SQW))/(HHV(HIGH,SQW)-LLV(LOW,SQW))*100, EL, 1), SW, 1);
+VAR6:=100-VAR5;
+走势:=FORCAST(-1*VAR6,E1);
+
+抄底:CROSS(ZS,走势);
+{IF(TFILTER(走势<ZS,走势>DING,0)=1,1,0);}
+{多头买入(买开)} {ENTERLONG:走势<ZS;}
+{多头卖出(卖平)} {EXITLONG:走势>DING;};

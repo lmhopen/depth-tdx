@@ -1,0 +1,7 @@
+{参数: LONG(10,11,10); SHORT(5,7,5); NNNN(-43,-42,-42); NM(5,6,5)}
+{名称: MACD上证指数}
+DIF:=EMA(CLOSE,SHORT)-EMA(CLOSE,LONG);
+DEA:=EMA(DIF,6);
+MACD:=(DIF-DEA)*2;
+{多头买入(买开)} ENTERLONG:DIF<NNNN ;
+{多头卖出(卖平)} EXITLONG: DIF>NM;

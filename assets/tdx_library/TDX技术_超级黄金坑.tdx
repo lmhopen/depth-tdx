@@ -1,0 +1,6 @@
+{参数: DDDD(5,20,5); SJ(30,50,30)}
+{名称: 超级黄金坑}
+RSV2:=(CLOSE-LLV(LOW,SJ))/(HHV(HIGH,SJ)-LLV(LOW,SJ))*100;
+中跳999:=SMA(RSV2,6,1)+2*STD(CLOSE,SJ);
+
+大底:中跳999<DDDD;

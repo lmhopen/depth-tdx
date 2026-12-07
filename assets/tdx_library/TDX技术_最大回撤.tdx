@@ -1,0 +1,6 @@
+{名称: 最大回撤}
+{最大回撤计算}
+HHV_HIGH := HHV(H, 0);
+ 
+MAX_DD : (HHV_HIGH - C) / HHV_HIGH * 100;
+HHV_MAX_DD : HHV(MAX_DD, 0);

@@ -1,0 +1,9 @@
+{名称: 波动率振幅}
+{===== 波动率：单季振幅 + 4季均值 =====}
+{画线方法：副图   周期：季线}
+AMP:=(H-L)/REF(C,1)*100;
+
+STICKLINE(AMP>0,0,AMP,3,0),COLOR5C2F3A;
+11,COLORWHITE;
+均值4季:MA(AMP,4),COLOR03B7FF,LINETHICK2;
+单季振幅:AMP,COLOR5C2F3A,NODRAW;

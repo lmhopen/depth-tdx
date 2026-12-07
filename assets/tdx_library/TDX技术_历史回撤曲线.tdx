@@ -1,0 +1,11 @@
+{名称: 历史回撤曲线}
+{===== 历史回撤 水下曲线 =====}
+{画线方法：副图   周期：季线/日线通用}
+前高:=HHV(C,0);                 {上市以来最高收盘,0=从第一根算起}
+RC:=(C/前高-1)*100;
+
+DRAWBAND(0,RGB(0,0,0),RC,RGB(12,72,48));
+-30,COLORWHITE;
+回撤:RC,COLOR7CD026,LINETHICK2;
+深水区:-20,COLOR6A4DFF,DOTLINE;
+DRAWTEXT(RC=LLV(RC,0),RC,'●最大回撤'),COLOR00FFFF;

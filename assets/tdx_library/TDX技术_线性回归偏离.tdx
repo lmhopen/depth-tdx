@@ -1,0 +1,18 @@
+{参数: N1(1,1000,1)}
+{名称: 线性回归偏离}
+{简化线性回归偏离度}
+
+N:=BARSCOUNT(C)-N1; {N1代表从最开始起,减掉几个数据,因为开头数据会出现极值,影响图表显示,所以去掉开头}
+OHLC4:=(O+H+L+C)/4;
+SL:=SLOPE(OHLC4,N);
+AVG:=MA(OHLC4,N);
+B:=(N+1)/2;
+回归线:=AVG+(N-B)*SL;
+VSTD:=STD(OHLC4,N);
+偏离度:(C-回归线)/VSTD;
+
+0,COLORRED;
+0.618,COLORGRAY;
+-0.618,COLORGRAY;
+1.0,COLORYELLOW;
+-1.0,COLORYELLOW;

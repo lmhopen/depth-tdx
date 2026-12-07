@@ -1,0 +1,13 @@
+{名称: 跟踪主力吃肉}
+{跟踪主力吃肉3副图}
+X_1:=CLOSE+HIGH+LOW;
+X_2:=X_1*2;
+X_3:=X_2/4;
+X_4:=LLV(LOW,34);
+X_5:=HHV(HIGH,34);
+X_6:=LLV(LOW,10);
+X_7:=HHV(HIGH,10);
+X_8:=(X_3+X_4+X_5+X_6+X_7)/6;
+散户线:(100*(HHV(HIGH,60)-CLOSE)/HHV(HIGH,60)+X_8)/2;
+主力线:(3*SMA((CLOSE-LLV(LOW,27))/(HHV(HIGH,27)-LLV(LOW,27))*100,5,1)-2+X_8)/8;
+STICKLINE(主力线>散户线,主力线,散户线,4,-1),COLORRED;

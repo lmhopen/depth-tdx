@@ -1,0 +1,6 @@
+{名称: 箱体主图突选}
+牛:=V=HHV(V,64) AND V>REF(V,1)*1.5;
+单阳:=C AND 牛;
+高不破价:=REF(C,BARSLAST(单阳));
+前高:=HHV(高不破价,13);
+突:CROSS(C,前高) AND C>MA(C,36) AND (C-O)/O>0.035 AND MA(C,13)>REF(MA(C,13),1) AND MA(C,36)>REF(MA(C,36),1);

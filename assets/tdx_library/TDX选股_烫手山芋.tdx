@@ -1,0 +1,4 @@
+{名称: 烫手山芋}
+XL1:=MA(L,2)*0.96;
+XL2:=MA(L,26)*0.85;
+XG:REF(XL1,1)<XL2 AND REF(XL1,1)<XL1 AND REF(XL1,1)<REF(XL1,2);

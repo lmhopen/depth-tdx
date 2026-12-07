@@ -1,0 +1,18 @@
+{名称: 筹码突破}
+{公式名称: 筹码突破
+公式描述: 
+无参数
+公式类型: 条件选股公式-其他类型
+公式版本: 0
+
+参数精灵:无
+用法注释:无
+公式源码:}
+X_1:=COST(90);
+X_2:=COST(70);
+X_3:=COST(50);
+X_4:=COST(30);
+X_5:=COST(2);
+X_6:=EMA((X_1+X_2+X_3+X_4+X_5)/5,3);
+X_7:=COST(90)>REF(COST(90),1) AND COST(70)>REF(COST(70),1) AND COST(50)>REF(COST(50),1) AND COST(30)>REF(COST(30),1);
+筹码突破:X_7 AND CLOSE>COST(90) AND LOW<COST(90) AND (LOW-X_6)/X_6*100<5;

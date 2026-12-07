@@ -1,0 +1,33 @@
+{名称: 筹码运动破解}
+{公式名称: 筹码运动
+公式描述: 
+无参数
+公式类型: 技术指标公式-其他类型
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:无
+公式源码:}
+X_1:=EMA((WINNER(CLOSE*1.1)-WINNER(CLOSE*0.9))*80,1);
+主筹:EMA(WINNER(CLOSE)*70,1),COLORRED,LINETHICK2;
+主筹月均:EMA(主筹,21),COLORWHITE;
+升1:IF(主筹月均>REF(主筹月均,1),主筹月均,DRAWNULL),DOTLINE,COLORRED;
+降1:IF(主筹月均<REF(主筹月均,1),主筹月均,DRAWNULL),COLORWHITE;
+主筹长期成本:EMA(EMA(主筹,5),89),COLOR009500;
+升11:IF(主筹长期成本>REF(主筹长期成本,1),主筹长期成本,DRAWNULL),DOTLINE,COLORRED,LINETHICK3;
+降12:IF(主筹长期成本<REF(主筹长期成本,1),主筹长期成本,DRAWNULL),COLOR009500,LINETHICK3;
+筹差值:X_1-主筹,COLORWHITE;
+X_2:=IF(CLOSE>=OPEN,HIGH,0);
+X_3:=IF(CLOSE<=OPEN,REF(HIGH,1),X_2);
+X_4:=IF(CLOSE>=OPEN,VOL,0);
+X_5:=IF(CLOSE<=OPEN,REF(VOL,1),X_4);
+X_6:=COUNT(X_3>REF(X_3,1) AND X_5<REF(X_5,1),3)>=2 AND CLOSE>OPEN;
+量价背离:X_6*30,STICK,COLORYELLOW,LINETHICK4;
+0;
+25,DOTLINE,COLORRED;
+买点1:EXIST(CROSS(主筹,筹差值) AND 主筹>主筹长期成本 AND 主筹月均>REF(主筹月均,1),3)*30,COLORGREEN;
+买点2:EXIST(CROSS(主筹,主筹长期成本) AND 主筹长期成本<10 AND 筹差值<20,3)*40,COLORRED;

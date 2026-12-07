@@ -1,0 +1,23 @@
+{名称: 紫电青雷}
+{公式名称: 紫电青雷T+0
+公式描述: 
+无参数
+公式类型: 技术指标公式-其他类型
+画线方法: 主图叠加
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:无
+公式源码:}
+X_1:=MAX(DYNAINFO(3),DYNAINFO(5));
+X_2:=MIN(DYNAINFO(3),DYNAINFO(6));
+X_3:=X_1-X_2;
+阻力:X_2+X_3*7/8,COLORYELLOW,LINETHICK2;
+支撑:X_2+X_3*0.5/8,COLORYELLOW,LINETHICK2;
+现价:CLOSE,COLORWHITE;
+一:((阻力+支撑)/2+阻力)/2,COLORGREEN,LINETHICK2;
+二:(阻力+支撑)/2,COLORRED,LINETHICK3;
+三:((阻力+支撑)/2+支撑)/2,COLORCYAN,LINETHICK2;

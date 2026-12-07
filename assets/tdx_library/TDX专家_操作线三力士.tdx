@@ -1,0 +1,7 @@
+{参数: CCC(3,4,3); EW(289,290,289); WWW(172,173,172); DDD(3,4,3)}
+{名称: 操作线三力士}
+操作线:=(HHV(HIGH,EW)-LLV(LOW,EW))/EMA((CLOSE-LLV(LOW,EW)),WWW);
+
+{胜率:88.89,收益:52.19 NODRAW;}
+{多头买入(买开)} ENTERLONG:操作线>CCC ;
+{多头卖出(卖平)} EXITLONG: 操作线<DDD;

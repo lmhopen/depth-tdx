@@ -1,0 +1,42 @@
+{名称: 准备抄底}
+{DRAWGBK(1,RGB(38.2,16.8,6.18),RGB(16.8,38.2,6.18),0,1,0);}{填充背景}
+限时日:=1191019;
+限时:=1;
+{DRAWTEXT(CROSS(DATE,限时日),(40),'数据库已更新、继续使用请升级最新版本'),COLORRED;}
+RSV:=(((CLOSE - LLV(LOW,9)) / (HHV(HIGH,9) - LLV(LOW,9))) * 100)*限时; 
+K:=SMA(RSV,3,1)*限时; 
+D:=SMA(K,3,1)*限时; 
+J:=3*K-2*D*限时;  
+X:=LLV(J,2)=LLV(J,8)*限时;  
+大户买入: IF(CROSS(J,3),65,0)*限时,COLORFF00FF,LINETHICK3; 
+VA:=(2*C+H+L)/4; VB:=LLV(L,5)*限时; 
+VC:=HHV(H,5)*限时;  
+散户买:EMA((VA-VB)/(VC-VB)*100,5)*限时,COLORRED; 
+散户卖:EMA(散户买,3)*限时,COLORFFFF00; 
+趋向:3*SMA((CLOSE-LLV(LOW,27))/(HHV(HIGH,27)-LLV(LOW,27))*100,5,1)-2*SMA(SMA((CLOSE-LLV(LOW,27))/(HHV(HIGH,27)-LLV(LOW,27))*100,5,1),3,1)*限时,COLOR00FFFF; 
+主力建仓:IF(趋向<5,40,0)*限时,COLORFFFFFF,LINETHICK3;
+主力加仓:IF(趋向<=3,20,0)*限时,COLOR00FF00,LINETHICK3; 
+趋势比:ABS(趋向-散户买)/ABS(散户买-散户卖),NODRAW;
+趋向金叉下穿卖:=CROSS(趋向,散户卖);
+趋向死叉下穿卖:=CROSS(散户卖,趋向);
+准备抄底1:=REF(主力加仓,1) AND  REF(大户买入,1) AND REF(CROSS(散户买,散户卖),1) AND 趋向>5;
+准备抄底2:=REF(主力加仓,1) AND  REF(大户买入,1) AND CROSS(散户买,散户卖) AND 趋向>5;
+AAA:=散户买<20 AND 散户卖<20 AND 趋向<10;
+抄底:=(REF(AAA,1) AND CROSS(J,3) AND C>O AND C>REF(MIN(C,O),1)) AND MA(C,7)<MA(C,22) AND MA(C,22)<MA(C,55);
+{DRAWTEXT(抄底,大户买入*1.5,'大底来临')*限时,COLORRED;
+DRAWICON(抄底,大户买入*1.3,9)*限时;
+DRAWTEXT(主力建仓=40,45,'')*限时,COLORWHITE;
+DRAWTEXT(CROSS(散户买,散户卖),散户买,'  B')*限时,COLORRED;
+DRAWTEXT(CROSS(散户卖,散户买),散户卖,'  S')*限时,COLORGREEN;
+DRAWICON(CROSS(散户买,散户卖),散户买*1,1)*限时;
+DRAWICON(CROSS(散户卖,散户买),散户卖*1,2)*限时;
+DRAWICON(趋向金叉下穿卖,趋向*1,11)*限时;
+DRAWICON(趋向死叉下穿卖,趋向*1,12)*限时;
+DRAWTEXT(准备抄底1,散户买*2.5,'有底基因')*限时;
+DRAWTEXT(准备抄底2,散户买*2.5,'有底基因')*限时;}
+DF:=EMA(CLOSE,180) - EMA(CLOSE,520)*限时,NODRAW;
+KF:=EMA(DF,240)*限时,NODRAW;
+MACD:=(DF-KF)*2*限时,COLORSTICK,NODRAW;
+STICKLINE(MACD>REF(MACD,1) AND REF(MACD,1)<REF(MACD,2) AND MACD<0 AND REF(WINNER(C)*100<10,1),0,20,2,0)*限时,COLORRED;
+STICKLINE(MACD<REF(MACD,1) AND REF(MACD,1)>REF(MACD,2) AND MACD>0,0,20,2,0)*限时,COLORGREEN;
+STICKLINE(MACD>REF(MACD,1) AND REF(MACD,1)<REF(MACD,2) AND MACD>0 AND REF(WINNER(C)*100<10,1),0,20,2,0)*限时,COLORRED;

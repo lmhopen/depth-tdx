@@ -1,0 +1,15 @@
+{名称: 石油天然气月4}
+VAR2:=LLV(LOW,10); 
+VAR3:=HHV(HIGH,25); 
+减仓线: 3.2 ; 
+卖出线: 3.5; 
+动力线: EMA((CLOSE-VAR2)/(VAR3-VAR2)*4,4);  
+买入线:= 0.3;
+DRAWTEXT(CROSS(动力线,减仓线),2.8,'减仓 '), ,; 
+DRAWTEXT(CROSS(动力线,卖出线),3.5,'出局 '), , ; 
+DRAWICON(CROSS(动力线,减仓线),3.4,2); 
+DRAWICON(CROSS(动力线,卖出线),3.9,2);
+
+DRAWICON(CROSS(0.5,动力线),0.8,24); 
+
+0.50,COLORRED;

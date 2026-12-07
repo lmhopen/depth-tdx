@@ -1,0 +1,32 @@
+{名称: 超级资金}
+{公式名称: 超级资金
+公式描述: 
+无参数
+公式类型: 技术指标公式-其他类型
+画线方法: 副图
+公式版本: 0
+显示小数: 缺省位数
+坐标线位置: 自动
+额外Y轴分界: 无
+
+参数精灵:无
+用法注释:无
+公式源码:}
+X_1:=8;
+X_2:=13;
+X_3:=60;
+X_4:=3;
+X_5:=(CLOSE*2+HIGH+LOW)/4*10;
+X_6:=EMA(X_5,13)-EMA(X_5,34);
+X_7:=EMA(X_6,5);
+X_8:=2*(X_6-X_7)*5.5;
+超大主力吃:IF(X_8>=0,X_8,0),COLOR7F00FF,LINETHICK3;
+超大主力吐:IF(X_8<=0,X_8,0),COLOR66FF00,LINETHICK2;
+X_9:=(HHV(INDEXH,8)-INDEXC)/(HHV(INDEXH,8)-LLV(INDEXL,8))*8;
+X_10:=EMA(3*X_9-2*SMA(X_9,18,1),5);
+X_11:=(INDEXC-LLV(INDEXL,8))/(HHV(INDEXH,8)-LLV(INDEXL,8))*10;
+X_12:=(INDEXC*2+INDEXH+INDEXL)/4;
+X_13:=EMA(X_12,13)-EMA(X_12,34);
+X_14:=EMA(X_13,3);
+X_15:=(X_13-X_14)/2;
+超大主力吃货线:8,CROSSDOT,COLORFF80FF,LINETHICK2;

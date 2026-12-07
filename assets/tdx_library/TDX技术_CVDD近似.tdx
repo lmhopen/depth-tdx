@@ -1,0 +1,2 @@
+{名称: CVDD近似}
+CVDD近似:SUM(AMOUNT,0)/(SUM(VOL,0)*100);

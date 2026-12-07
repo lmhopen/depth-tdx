@@ -1,0 +1,30 @@
+{名称: 懂牛多头突破X}
+多头共振1:=EMA(C,12)-EMA(C,25);
+
+多头共振2:=EMA(多头共振1,6);
+
+多头共振3:=C>MA(C,5);
+
+DIF:=EMA(C,12)-EMA(C,26);
+
+DEA:=EMA(DIF,9);
+
+MACD:=(DIF-DEA)*2;
+
+XG1:=MACD>0;
+
+捉妖突破XS:=NOT(CODELIKE('4'));
+
+捉妖突破KC:=NOT(CODELIKE('688'));
+
+捉妖突破ST:=IF(NAMELIKE('S'),0,1);
+
+捉妖突破XX:=IF(NAMELIKE('*'),0,1);
+
+捉妖突破BJ:=NOT(CODELIKE('8'));
+
+TTXD:=捉妖突破XS AND 捉妖突破ST AND 捉妖突破KC AND 捉妖突破XX AND 捉妖突破BJ;
+
+开始做多:=REF(多头共振1<多头共振2,1) AND 多头共振2<多头共振1,COLORRED;
+
+XG:开始做多 AND 多头共振3 AND XG1 AND 多头共振1>=0;
