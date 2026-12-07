@@ -5,6 +5,8 @@
 [![build](https://github.com/ChloePike/depth/actions/workflows/build.yml/badge.svg)](https://github.com/ChloePike/depth/actions/workflows/build.yml)
 [![license](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
+
+  关于作者,本人在中国A股摸爬滚打了近三十年,一直亏损,近几年才开始赢利,我从几十年收集的上万条通达信指标公式里精选出了近千条通达信指标公式加到程序中,开箱即用,直接就可以用来炒加密货币,经历过地狱般的A股之后,来到国外玩加密货币发现简直就是天堂,可以做多做空没有门槛,这样不管市场怎么样只要你判断正确都能赚钱.不像国内只允许散户做空,然后大部分时间市场熊长牛短,这么变态的规则注定大部分人都是亏损.
 > **关于本仓库 / About this repository**
 >
 > 本仓库是 [Depth](https://github.com/ChloePike/depth) v0.5.1 的修改版，在原版基础上加入了**通达信（TDX）公式解析**：
