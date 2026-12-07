@@ -139,6 +139,8 @@ impl Chart {
     fn drawing_menu(&mut self, ui: &Ui, resp: &egui::Response, base: &str, sound: String) {
         // 主图指标 commands wait until the menu's borrows end (they touch the whole chart)
         let mut ind_act: Option<&'static str> = None;
+        // the current indicator (a {主图} script included), read before the menu borrows the chart
+        let has_main = self.main_stem().is_some();
         // the right-click menu (egui's menu popup, so the sound submenu does not close it)
         if let Some((m, at)) = self.menu {
             let list = self.drawings.entry(base.to_string()).or_default();
@@ -207,7 +209,7 @@ impl Chart {
                         ui.menu_button(t("main.ind"), |ui| {
                             menu_rows(ui, 200.0);
                             if menu_row(ui, false, t("main.ind.pick"), None).clicked() { ind_act = Some("pick"); ui.close(); }
-                            if menu_row(ui, self.main_ind_on && self.main_ind.is_some(), t("main.ind.toggle"), None).clicked() { ind_act = Some("toggle"); ui.close(); }
+                            if menu_row(ui, has_main, t("main.ind.toggle"), None).clicked() { ind_act = Some("toggle"); ui.close(); }
                             if menu_row(ui, false, t("main.ind.overlay"), None).clicked() { ind_act = Some("overlay"); ui.close(); }
                             if menu_row(ui, false, t("main.ind.clear"), None).clicked() { ind_act = Some("clear"); ui.close(); }
                             menu_sep(ui);

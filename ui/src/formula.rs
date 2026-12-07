@@ -4,6 +4,7 @@
 use super::{kit, l, theme::*};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, RichText, Sense, Ui};
 
+#[derive(Clone)]
 struct Item {
     key: String,
     name: String,
@@ -11,9 +12,7 @@ struct Item {
     /// file to read for the preview (user scripts and .tdx formulas)
     file: Option<std::path::PathBuf>,
     note: String,
-}
-
-#[derive(Default)]
+}#[derive(Default)]
 struct State {
     open: bool,
     filter: String,
@@ -23,6 +22,10 @@ struct State {
     folded: std::collections::HashSet<&'static str>,
     /// (item key, source) of the preview, so files are not read every frame
     cached: Option<(String, String)>,
+    /// item key waiting for the second click of Delete
+    confirm: Option<String>,
+    /// result of the last Modify / Delete
+    msg: String,
 }
 
 thread_local! { static UI: std::cell::RefCell<State> = std::cell::RefCell::new(State::default()); }
@@ -97,6 +100,32 @@ fn preview_source(it: &Item) -> String {
     }
 }
 
+/// The stem of a `.tdx` item (`tdx:<stem>`), empty for anything else.
+fn tdx_stem(key: &str) -> &str {
+    if key.starts_with("tdx:") { key.split_once(':').map_or("", |(_, v)| v) } else { "" }
+}
+
+/// Modify: a `.tdx` opens in the formula editor, a `.ts`/`.js` in its own file; a built-in has no source.
+fn edit_item(it: &Item) -> Result<(), String> {
+    if it.key.starts_with("tdx:") {
+        crate::formula_edit::open(&it.name, tdx_stem(&it.key), it.file.as_deref());
+        Ok(())
+    } else if let Some(p) = &it.file {
+        crate::settings::reveal(p);
+        Ok(())
+    } else {
+        Err(l("Built-in indicator").to_string())
+    }
+}
+
+/// Delete: removes the item's file (a built-in indicator has none).
+fn delete_item(it: &Item) -> Result<(), String> {
+    let p = it.file.as_ref().ok_or_else(|| l("Built-in indicator").to_string())?;
+    std::fs::remove_file(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    crate::script::refresh();
+    Ok(())
+}
+
 /// Row of a formula or folder in the list.
 fn row(ui: &mut Ui, name: &str, indent: f32, selected: bool, strong: bool, marker: Option<char>) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::click());
@@ -121,6 +150,12 @@ pub fn show(ctx: &egui::Context) {
         let mut close = false;
         // the row double-clicked this frame: its editor opens once the list is done
         let mut edit: Option<String> = None;
+        // Modify / Delete, applied once the list's borrows end (Delete needs the second click)
+        let mut modify = false;
+        let mut del = false;
+        let sel_item: Option<Item> = s.sel.as_deref().and_then(|k| items.iter().find(|i| i.key == k)).cloned();
+        let editable = sel_item.as_ref().is_some_and(|i| i.file.is_some());
+        let confirming = sel_item.as_ref().is_some_and(|i| s.confirm.as_deref() == Some(i.key.as_str()));
         let m = egui::Modal::new(egui::Id::new("formula-manager")).frame(frame).show(ctx, |ui| {
             ui.set_width(780.0);
             ui.set_height(560.0);
@@ -167,7 +202,7 @@ pub fn show(ctx: &egui::Context) {
                             if !folded {
                                 for it in hits {
                                     let r = row(ui, &it.name, 18.0, s.sel.as_deref() == Some(it.key.as_str()), false, None);
-                                    if r.clicked() { s.sel = Some(it.key.clone()); }
+                                    if r.clicked() { s.sel = Some(it.key.clone()); s.confirm = None; }
                                     if r.double_clicked() { edit = Some(it.key.clone()); }
                                 }
                             }
@@ -183,8 +218,11 @@ pub fn show(ctx: &egui::Context) {
                         kit::button(ui, text, kit::Look::Secondary, kit::H, Some(150.0), on)
                     };
                     if b(ui, l("New"), true).clicked() { crate::formula_edit::open_new(); }
-                    if b(ui, l("Modify"), false).on_disabled_hover_text(l("Next step")).clicked() {}
-                    if b(ui, l("Delete"), false).on_disabled_hover_text(l("Next step")).clicked() {}
+                    if b(ui, l("Modify"), editable).on_disabled_hover_text(l("Built-in indicator")).clicked() { modify = true; }
+                    let (label, on) = if confirming { (l("Delete?"), editable) } else { (l("Delete"), editable) };
+                    if b(ui, label, on).on_disabled_hover_text(l("Built-in indicator")).clicked() {
+                        if confirming { del = true; } else if let Some(i) = &sel_item { s.confirm = Some(i.key.clone()); }
+                    }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         if kit::button(ui, l("Move up"), kit::Look::Secondary, kit::H, Some(71.0), false).clicked() {}
@@ -239,22 +277,59 @@ pub fn show(ctx: &egui::Context) {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
-                ui.label(RichText::new(l("Select an indicator to preview its formula")).font(prop(11.5)).color(dim()));
+                ui.label(RichText::new(if s.msg.is_empty() { l("Select an indicator to preview its formula").to_string() } else { s.msg.clone() })
+                    .font(prop(11.5)).color(if s.msg.is_empty() { dim() } else { fg() }));
             });
             ui.add_space(4.0);
         });
+        if modify {
+            s.msg = match sel_item.as_ref().map(edit_item) {
+                Some(Err(e)) => e,
+                _ => String::new(),
+            };
+        }
+        if del {
+            match sel_item.as_ref().map(delete_item) {
+                Some(Ok(())) => {
+                    s.sel = None;
+                    s.cached = None;
+                    s.preview = false;
+                    s.msg.clear();
+                }
+                Some(Err(e)) => s.msg = e,
+                None => {}
+            }
+            s.confirm = None;
+        }
         if let Some(k) = edit {
             if let Some(it) = items.iter().find(|i| i.key == k) {
-                if k.starts_with("js:") {
-                    // TypeScript indicators are edited in their own file: the manager only previews them
+                if k.starts_with("js:") || it.file.is_none() {
+                    // TypeScript indicators and built-ins are edited in their own file: the manager only previews them
                     s.sel = Some(k);
                     s.preview = true;
                 } else {
-                    let stem = if k.starts_with("tdx:") { k.split_once(':').map_or("", |(_, v)| v) } else { "" };
-                    crate::formula_edit::open(&it.name, stem, it.file.as_deref());
+                    crate::formula_edit::open(&it.name, tdx_stem(&k), it.file.as_deref());
                 }
             }
         }
         if m.should_close() && !crate::formula_edit::is_open() || close { s.open = false; }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delete_removes_the_file_and_refuses_a_builtin() {
+        let p = std::env::temp_dir().join(format!("depth-formula-del-{}.tdx", std::process::id()));
+        std::fs::write(&p, "{名称: x}\nX:1;").unwrap();
+        let it = Item { key: "tdx:x".into(), name: "x".into(), cat: "Tongdaxin indicators", file: Some(p.clone()), note: String::new() };
+        assert_eq!(tdx_stem(&it.key), "x");
+        assert!(delete_item(&it).is_ok());
+        assert!(!p.exists());
+        let builtin = Item { key: "sys:MA".into(), name: "MA".into(), cat: "Main chart indicators", file: None, note: String::new() };
+        assert!(delete_item(&builtin).is_err());
+        assert!(edit_item(&builtin).is_err());
+    }
 }

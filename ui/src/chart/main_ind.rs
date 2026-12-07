@@ -47,9 +47,27 @@ impl Chart {
         self.overlay_tmp.retain(|s| s != stem);
     }
 
+    /// The `{主图}` script enabled from the Scripts menu: it draws over the candles outside the
+    /// main-indicator slot, so the 主图指标 commands must treat it as the current indicator too.
+    pub(super) fn overlay_script(&self) -> Option<String> {
+        self.script_out.iter().zip(&self.scripts).rev().find(|(o, _)| o.overlay).map(|(_, s)| s.clone())
+    }
+
+    /// The indicator drawn over the candles: the picked main indicator, a `{主图}` script, or the
+    /// last temporary overlay.
+    pub(super) fn main_stem(&self) -> Option<String> {
+        self.main_ind.clone().or_else(|| self.overlay_script()).or_else(|| self.overlay_tmp.last().cloned())
+    }
+
     /// 显隐主图指标.
     pub(super) fn toggle_main_ind(&mut self) {
         if self.main_ind.is_some() { self.main_ind_on = !self.main_ind_on; }
+        // a {主图} script has no hidden state: hiding it means taking it off the chart
+        else if let Some(stem) = self.overlay_script() {
+            self.scripts.retain(|s| *s != stem);
+            let key = format!("script:{stem}");
+            self.pane_order.retain(|k| *k != key);
+        }
     }
 
     /// 临时叠加其它指标: add or remove a script over the candles.
@@ -63,6 +81,13 @@ impl Chart {
         self.main_ind = None;
         self.main_ind_on = false;
         self.overlay_tmp.clear();
+        // a {主图} script enabled from the Scripts menu draws over the candles too: it goes off the
+        // chart as well, its file stays
+        let over: Vec<String> = self.script_out.iter().zip(&self.scripts).filter(|(o, _)| o.overlay).map(|(_, s)| s.clone()).collect();
+        if !over.is_empty() {
+            self.scripts.retain(|s| !over.contains(s));
+            self.pane_order.retain(|k| !k.starts_with("script:") || self.scripts.iter().any(|s| k == &format!("script:{s}")));
+        }
         // the built-in overlays are indicators too
         self.liqmap = false;
         self.ma = false;
@@ -80,7 +105,7 @@ impl Chart {
     /// 调整指标参数: opens the window on the main indicator's parameter table.
     pub(super) fn open_ind_params(&mut self) {
         // with no main indicator, a temporary overlay is the "current" one
-        if let Some(stem) = self.main_ind.clone().or_else(|| self.overlay_tmp.last().cloned()) { self.open_params_for(&stem); }
+        if let Some(stem) = self.main_stem() { self.open_params_for(&stem); }
     }
 
     /// 调整指标参数: the parameter window of one script, edited live.
@@ -96,7 +121,7 @@ impl Chart {
     /// 修改当前指标公式: the formula editor for a Tongdaxin main indicator; a JS one opens in its file.
     pub(super) fn edit_main_ind(&mut self) {
         // with no main indicator, a temporary overlay is the "current" one
-        if let Some(stem) = self.main_ind.clone().or_else(|| self.overlay_tmp.last().cloned()) { self.edit_formula(&stem); }
+        if let Some(stem) = self.main_stem() { self.edit_formula(&stem); }
     }
 
     /// 修改当前指标公式: the formula editor of one script; a JS one opens in its file.
@@ -153,7 +178,7 @@ impl Chart {
                         };
                         let r = ui.selectable_label(on, name.as_str());
                         let r = match err { Some(e) => r.on_hover_text(e.as_str()), None => r.on_hover_text(stem.as_str()) };
-                        if r.double_clicked() { choose = Some(PickRow::Script(stem.clone())); }
+                        if r.clicked() || r.double_clicked() { choose = Some(PickRow::Script(stem.clone())); }
                     }
                 });
             });
@@ -427,8 +452,15 @@ mod tests {
         c.main_ind = Some("x".into());
         c.main_ind_on = true;
         c.overlay_tmp.push("y".into());
+        // a {主图} script from the Scripts menu goes too; one drawing in a sub-pane stays
+        let out = |overlay: bool| std::sync::Arc::new(crate::script::Out {
+            name: String::new(), plots: vec![], shapes: vec![], overlay, err: None,
+        });
+        c.scripts = vec!["over".into(), "pane".into()];
+        c.script_out = vec![out(true), out(false)];
         c.clear_main_ind();
         assert!(c.main_ind.is_none() && !c.main_ind_on && c.overlay_tmp.is_empty());
+        assert_eq!(c.scripts, vec!["pane".to_string()]);
         assert!(!c.ma && !c.vwap && !c.sr && !c.bb && !c.mark);
     }
 
