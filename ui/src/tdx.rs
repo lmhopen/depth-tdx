@@ -530,8 +530,8 @@ fn draw(name: &str, args: Vec<Expr>, color: Option<String>, linethick: f64, line
         "POLYLINE" | "PLOYLINE" => Draw::Polyline { cond: a(0)?, at: a(1)?, color },
         "DRAWTEXT_FIX" => Draw::FixedText { cond: a(0)?, x: a(1)?, y: a(2)?, align: a(3)?, text: a(4)?, color },
         "DRAWNUMBER_FIX" => Draw::FixedNumber { cond: a(0)?, x: a(1)?, y: a(2)?, align: a(3)?, num: a(4)?, color },
-        // parsed, not painted: a custom candle, a pane background, or a slope line
-        "DRAWKLINE" | "DRAWGBK" | "DRAWGBK_DIV" => Draw::Ignore,
+        // parsed, not painted: a custom candle or a pane background
+        "DRAWKLINE" | "DRAWGBK" | "DRAWGBK_DIV" | "DRAWRECTREL" | "DRAWRECT" => Draw::Ignore,
         "DRAWSL" => Draw::Slope { cond: a(0)?, price: a(1)?, slope: a(2)?, len: a(3)?, direct: a(4)?, color, width: linethick },
         _ => return Ok(None),
     }))
@@ -617,7 +617,19 @@ impl<'a> Ev<'a> {
             "ISLASTBAR" => (0..self.n).map(|i| if i + 1 == self.n { 1.0 } else { 0.0 }).collect(),
             // board / date / system-indicator names have no crypto meaning here: a missing value,
             // never an error in a formula copied from Tongdaxin
-            "CAPITAL" | "FINANCE" | "DYNAINFO" | "HYBLOCK" | "DYBLOCK" | "GNBLOCK" | "FGBLOCK" | "DATE" | "CCI" => vec![f64::NAN; self.n],
+            "CAPITAL" | "FINANCE" | "DYNAINFO" | "HYBLOCK" | "DYBLOCK" | "GNBLOCK" | "FGBLOCK" | "DATE" | "CCI"
+            | "FROMOPEN" | "PERIOD" | "WEEKDAY" | "DCLOSE" | "DVOL" | "DDX" | "DDZ" | "TOTALCAPITAL"
+            | "LARGEINTRDVOL" | "INDEXC" | "INDEXO" | "INDEXH" | "INDEXL" | "INDEXV" | "INDEXA"
+            | "INDEXADV" | "INDEXDEC" | "HY_INDEXC" | "HY_INDEXO" | "HY_INDEXH" | "HY_INDEXL" | "HY_INDEXV"
+            | "MTM" | "MACD" | "RSI" | "KDJ" | "OBV" | "BBI" | "HSL" | "AMO" | "CODE" | "BARSTATUS"
+            | "TOTALFZNUM" | "ACTINVOL" | "LARGEOUTTRDVOL" | "SETCODE" | "HY_INDEXA" | "HY_INDEXADV"
+            | "HY_INDEXDEC" | "TRADENUM" | "ACTOUTVOL" | "HSCOL" | "ZSTJJ" => vec![f64::NAN; self.n],
+            "TR" => (0..self.n).map(|i| {
+                let x = &b[i];
+                let pc = if i == 0 { x.c } else { b[i - 1].c };
+                (x.h - x.l).max((pc - x.h).abs()).max((pc - x.l).abs())
+            }).collect(),
+            "TIME" => b.iter().map(|x| (x.t / 1000).rem_euclid(86_400) as f64).collect(),
             _ => return None,
         };
         Some(self.series(vals))
@@ -818,6 +830,48 @@ impl<'a> Ev<'a> {
             // a fixed date is meaningless on a live chart: keep the line as it is
             "REFDATE" => { need(2)?; self.series(self.vec(arg(0))) }
             "SLOPE" => { need(2)?; let x = self.vec(arg(0)); self.series(slope(&x, self.num(arg(1)) as usize)) }
+            // the logic keywords as calls: Tongdaxin accepts both `A AND B` and `AND(A,B)`
+            "AND" => { need(2)?; self.map2(arg(0), arg(1), |a, b| (a != 0.0 && b != 0.0) as u8 as f64) }
+            "OR" => { need(2)?; self.map2(arg(0), arg(1), |a, b| (a != 0.0 || b != 0.0) as u8 as f64) }
+            "NOT" => { need(1)?; self.map1(arg(0), |a| (a == 0.0) as u8 as f64) }
+            // a colour in a numeric position (DRAWBAND's args are evaluated before `color()`)
+            "RGB" => self.series(vec![f64::NAN; n]),
+            // XMA / EXPMEMA smooth with the 2/(N+1) weight of an EMA; MEMA is SMA(X,N,1)
+            "XMA" | "EXPMEMA" => { need(2)?; let x = self.vec(arg(0)); self.series(ema(&x, self.num(arg(1)) as usize)) }
+            "MEMA" => { need(2)?; let x = self.vec(arg(0)); self.series(sma(&x, self.num(arg(1)) as usize, 1.0)) }
+            "ATAN" => { need(1)?; let x = self.vec(arg(0)); self.series(x.into_iter().map(f64::atan).collect()) }
+            "BARSLASTCOUNT" => { need(1)?; let x = self.vec(arg(0)); self.series(barslastcount(&x)) }
+            "SUMBARS" => { need(2)?; let (x, a) = (self.vec(arg(0)), self.num(arg(1))); self.series(sumbars(&x, a)) }
+            "FORCAST" => { need(2)?; let x = self.vec(arg(0)); self.series(forcast(&x, self.num(arg(1)) as usize)) }
+            "REFXV" => { need(2)?; let (x, k) = (self.vec(arg(0)), self.num(arg(1))); self.series(ref_(&x, k as i64)) }
+            // chips, fundamentals, level-2 and board names have no crypto meaning: a gap, not an error
+            "WINNER" | "COST" | "L2_AMO" | "L2_VOL" | "FINVALUE" | "FINONE" | "SIGNALS_USER" | "EXTERNSTR"
+            | "VARCAT" | "VAR2STR" | "NAMELIKE" | "CODELIKE" | "DATETODAY" | "WEEK" | "ZIG" | "SAR"
+            | "TROUGHBARS" | "PEAKBARS" | "TDXDLL1" | "TDXDLL2" | "TDXDLL3" | "TDXDLL4" | "TDXDLL5"
+            | "TDXDLL6" | "TDXDLL7" | "TDXDLL8" | "TDXDLL9" | "TESTSKIP"
+            // boards, indexes, periods, chips and fundamentals of the stock market
+            | "FINANCE" | "DYNAINFO" | "TOTALCAPITAL" | "LARGEINTRDVOL" | "DDX" | "DDZ" | "DVOL"
+            | "FROMOPEN" | "PERIOD" | "WEEKDAY" | "DCLOSE" | "INDEXC" | "INDEXO" | "INDEXH" | "INDEXL"
+            | "INDEXV" | "INDEXA" | "INDEXADV" | "INDEXDEC" | "HY_INDEXC" | "HY_INDEXO" | "HY_INDEXH"
+            | "HY_INDEXL" | "HY_INDEXV" | "BARSNEXT" | "TFILTER" | "LAST" | "INBLOCK" | "FINDHIGH"
+            | "FINDLOW" | "FINDHIGHBARS" | "FINDLOWBARS" | "ZTPRICE" | "SETCODE" | "REVERSE"
+            | "AMO" | "AMOUNT2" | "CODE" | "BARSTATUS" | "TOTALFZNUM" | "ACTINVOL" | "LARGEOUTTRDVOL"
+            | "HY_INDEXA" | "HY_INDEXADV" | "HY_INDEXDEC"
+            | "EXTDATA_USER" | "STR2CON" | "NAMEINCLUDE" | "EXTERNVALUE" | "INSUM" | "INSORT"
+            | "DTPRICE" | "PEAK" => self.series(vec![f64::NAN; n]),
+            // pane decorations: parsed, not painted
+            "DRAWRECTREL" | "DRAWRECT" | "DRAWGBK" | "DRAWGBK_DIV" | "DRAWKLINE" | "DRAWICON"
+            | "DRAWTEXT" | "DRAWTEXT_FIX" | "DRAWNUMBER" | "DRAWNUMBER_FIX" | "DRAWLINE" | "DRAWSL"
+            | "DRAWBAND" | "POLYLINE" | "PLOYLINE" | "STICKLINE" | "FILLRGN" | "VERTLINE" | "HORLINE"
+            => self.series(vec![f64::NAN; n]),
+            // maths Tongdaxin has and this one can give exactly
+            "ASIN" => { need(1)?; let x = self.vec(arg(0)); self.series(x.into_iter().map(f64::asin).collect()) }
+            "ACOS" => { need(1)?; let x = self.vec(arg(0)); self.series(x.into_iter().map(f64::acos).collect()) }
+            "FRACPART" => { need(1)?; let x = self.vec(arg(0)); self.series(x.into_iter().map(|v| v - v.trunc()).collect()) }
+            "ROUND2" => { need(1)?; let x = self.vec(arg(0)); self.series(x.into_iter().map(|v| (v * 100.0).round() / 100.0).collect()) }
+            "DEVSQ" => { need(2)?; let x = self.vec(arg(0)); self.series(devsq(&x, self.num(arg(1)) as usize)) }
+            "DAYTODATE" | "TOPRANGE" | "PPART" | "PWINNER" | "LWINNER" | "FILTERX" | "CCI"
+            => self.series(vec![f64::NAN; n]),
             _ => return Err(format!("unknown function {name} (line {line})")),
         })
     }
@@ -979,6 +1033,60 @@ fn slope(x: &[f64], n: usize) -> Vec<f64> {
         }
         let den = c * sxx - sx * sx;
         if den == 0.0 { f64::NAN } else { (c * sxy - sx * sy) / den }
+    }).collect()
+}
+
+/// Bars in the current run of truth: 1, 2, 3, ... while `x` holds, 0 otherwise.
+fn barslastcount(x: &[f64]) -> Vec<f64> {
+    let mut o = vec![0.0; x.len()];
+    let mut run = 0.0;
+    for (i, &v) in x.iter().enumerate() {
+        if v != 0.0 { run += 1.0; o[i] = run; } else { run = 0.0; }
+    }
+    o
+}
+
+/// Bars needed for the running sum of `x` to reach `a`, counted back from each bar; 0 if it never does.
+fn sumbars(x: &[f64], a: f64) -> Vec<f64> {
+    let mut o = vec![0.0; x.len()];
+    for i in 0..x.len() {
+        let (mut s, mut k) = (0.0, 0usize);
+        let mut j = i;
+        loop {
+            s += x[j];
+            k += 1;
+            if s >= a || j == 0 { break; }
+            j -= 1;
+        }
+        o[i] = if s >= a { k as f64 } else { 0.0 };
+    }
+    o
+}
+
+/// Least-squares forecast at the last bar of a moving window: like `slope`, but the line's value.
+fn forcast(x: &[f64], n: usize) -> Vec<f64> {
+    let n = n.max(2);
+    (0..x.len()).map(|i| {
+        if i + 1 < n { return f64::NAN; }
+        let (mut sx, mut sy, mut sxx, mut sxy, mut c) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for (k, y) in x[i + 1 - n..=i].iter().enumerate() {
+            if !y.is_finite() { continue; }
+            let k = k as f64;
+            sx += k; sy += y; sxx += k * k; sxy += k * y; c += 1.0;
+        }
+        let den = c * sxx - sx * sx;
+        if den == 0.0 { f64::NAN } else { let b = (c * sxy - sx * sy) / den; (sy - b * sx) / c + b * (c - 1.0) }
+    }).collect()
+}
+
+/// Deviations from the window mean, squared and summed (DEVSQ).
+fn devsq(x: &[f64], n: usize) -> Vec<f64> {
+    let n = n.max(1);
+    (0..x.len()).map(|i| {
+        if i + 1 < n { return f64::NAN; }
+        let w = &x[i + 1 - n..=i];
+        let m = w.iter().sum::<f64>() / n as f64;
+        w.iter().map(|v| (v - m) * (v - m)).sum()
     }).collect()
 }
 
@@ -1585,6 +1693,17 @@ mod tests {
     }
 
     #[test]
+    fn copied_formula_helpers_and_missing_crypto_data() {
+        // AND/OR/NOT as calls, XMA, a chips gap, a rectangle, FORCAST/SUMBARS/BARSLASTCOUNT
+        let o = run("A:AND(C>O, V>0);\nB:OR(A, NOT(A));\nX:XMA(C,5);\nW:WINNER(C);\nDRAWRECTREL(0,0,100,100);\nF:FORCAST(C,5);\nS:SUMBARS(V,1000);\nBC:BARSLASTCOUNT(C>O);", 30);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 7, "the rectangle paints nothing");
+        assert!(o.plots.iter().all(|p| !p.title.is_empty()));
+        assert_eq!(o.plots[1].vals[29], 1.0, "OR(A,NOT(A)) is always true");
+        assert!(o.plots[3].vals[29].is_nan(), "WINNER has no crypto value");
+    }
+
+    #[test]
     fn a_copied_tongdaxin_main_formula_runs() {
         // board names, REFDATE, SLOPE, the PLOYLINE spelling and DRAWSL: none may stop the formula
         let o = run("Z:=STRCAT(HYBLOCK,' ');\nM:=MA(C,5);\nS:SLOPE(M,3);\nR:REFDATE(M,DATE);\nPLOYLINE(1,M);\nDRAWSL(ISLASTBAR,M,1,10,1);", 30);
@@ -1838,6 +1957,53 @@ B:A,COLORRED;", 6);
             let e = Tdx::parse(src, "x").err().unwrap_or_default();
             assert!(e.contains(want), "{src} -> {e}");
         }
+    }
+
+    /// Bulk check of a folder of copied Tongdaxin formulas: `TDX_BULK_DIR=... cargo test ... -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs TDX_BULK_DIR"]
+    fn copied_corpus_parses_and_runs() {
+        let Ok(dir) = std::env::var("TDX_BULK_DIR") else { return };
+        let (mut ok, mut parse_fail, mut run_fail, mut empty) = (0, vec![], vec![], vec![]);
+        let mut paths: Vec<std::path::PathBuf> = vec![];
+        for e in std::fs::read_dir(&dir).expect("bulk dir").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                paths.extend(std::fs::read_dir(&p).into_iter().flatten().flatten()
+                    .map(|e| e.path()).filter(|p| p.extension().and_then(|s| s.to_str()) == Some("tdx")));
+            } else if p.extension().and_then(|s| s.to_str()) == Some("tdx") {
+                paths.push(p);
+            }
+        }
+        for p in paths {
+            if p.extension().and_then(|s| s.to_str()) != Some("tdx") { continue; }
+            let name = p.file_stem().unwrap().to_string_lossy().to_string();
+            let src = std::fs::read_to_string(&p).unwrap_or_default();
+            match Tdx::parse(&src, &name) {
+                Err(err) => parse_fail.push(format!("{name}\t{err}")),
+                Ok(t) => {
+                    let o = t.run(&bars(300));
+                    match o.err {
+                        Some(err) => run_fail.push(format!("{name}\t{err}")),
+                        None if o.plots.is_empty() && o.shapes.is_empty() => empty.push(name),
+                        None => ok += 1,
+                    }
+                }
+            }
+        }
+        let total = ok + parse_fail.len() + run_fail.len() + empty.len();
+        let mut report = format!(
+            "TOTAL {total}  OK {ok}  PARSE_FAIL {}  RUN_FAIL {}  NOTHING_DRAWN {}\n",
+            parse_fail.len(), run_fail.len(), empty.len());
+        for (label, list) in [("PARSE_FAIL", &parse_fail), ("RUN_FAIL", &run_fail)] {
+            for line in list { report.push_str(&format!("{label}\t{line}\n")); }
+        }
+        report.push_str("NOTHING_DRAWN\n");
+        for name in &empty { report.push_str(&format!("  {name}\n")); }
+        let path = std::env::var("TDX_BULK_REPORT").unwrap_or_default();
+        if !path.is_empty() { std::fs::write(&path, &report).expect("report"); }
+        print!("{report}");
+        assert_eq!(ok + parse_fail.len() + run_fail.len() + empty.len(), total);
     }
 
 }
