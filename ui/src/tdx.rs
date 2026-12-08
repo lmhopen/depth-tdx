@@ -14,8 +14,9 @@ use crate::script::{Out, Plot};
 pub enum Shape {
     /// STICKLINE(cond, p1, p2, width, empty): a bar from p1 to p2 on the true bars
     Stick { cond: Vec<f64>, p1: Vec<f64>, p2: Vec<f64>, width: f64, empty: bool, color: Option<String> },
-    /// DRAWBAND(v1, c1, v2, c2) / FILLRGN(cond, p1, p2): fill between two lines
-    Band { cond: Option<Vec<f64>>, a: Vec<f64>, b: Vec<f64>, color: Option<String> },
+    /// DRAWBAND(v1, c1, v2, c2) / FILLRGN(cond, p1, p2): fill between two lines. `color2` is
+    /// DRAWBAND's far side (`Some(None)` = DRAWNULL: that side stays unpainted); FILLRGN has none.
+    Band { cond: Option<Vec<f64>>, a: Vec<f64>, b: Vec<f64>, color: Option<String>, color2: Option<Option<String>> },
     /// DRAWTEXT(cond, price, text)
     Text { cond: Vec<f64>, at: Vec<f64>, text: String, color: Option<String> },
     /// DRAWNUMBER(cond, price, number): the value formatted per bar
@@ -989,13 +990,14 @@ impl<'a> Ev<'a> {
                 let y = self.eval(b)?; let y = self.vec(y);
                 let c1 = self.color(ca);
                 let c2 = self.color(cb);
-                self.shapes.push(Shape::Band { cond: None, a: x, b: y, color: c1.or(c2) });
+                // each side keeps its own colour; DRAWNULL on one side means that side has none
+                self.shapes.push(Shape::Band { cond: None, a: x, b: y, color: c1, color2: Some(c2) });
             }
             Draw::Fill { cond, a, b, color } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
                 let x = self.eval(a)?; let x = self.vec(x);
                 let y = self.eval(b)?; let y = self.vec(y);
-                self.shapes.push(Shape::Band { cond: Some(c), a: x, b: y, color: color.clone() });
+                self.shapes.push(Shape::Band { cond: Some(c), a: x, b: y, color: color.clone(), color2: None });
             }
             Draw::Line { c1, p1, c2, p2, expand, color } => {
                 let a = self.eval(c1)?; let a = self.vec(a);
@@ -1962,7 +1964,15 @@ B:A,COLORRED;", 6);
         assert!(matches!(&o.shapes[0], Shape::Text { text, color, .. } if text == "买入" && color.as_deref() == Some("#ff4d4d")));
         assert!(matches!(&o.shapes[1], Shape::Stick { .. }));
         assert!(matches!(&o.shapes[2], Shape::Icon { icon: 1, .. }));
-        assert!(matches!(&o.shapes[3], Shape::Band { color: Some(c), .. } if c == "#ff0000"));
+        assert!(matches!(&o.shapes[3], Shape::Band { color: Some(c), color2: Some(Some(c2)), .. } if c == "#ff0000" && c2 == "#00ff00"));
+    }
+
+    #[test]
+    fn a_draw_null_band_side_stays_unpainted() {
+        // DRAWBAND(A, red, B, DRAWNULL): only the A > B side is filled; the other side has no colour
+        let o = run("DRAWBAND(C, RGB(100,0,0), REF(C,1), DRAWNULL);", 6);
+        assert_eq!(o.err, None);
+        assert!(matches!(&o.shapes[0], Shape::Band { color: Some(c), color2: Some(None), .. } if c == "#640000"));
     }
 
     #[test]

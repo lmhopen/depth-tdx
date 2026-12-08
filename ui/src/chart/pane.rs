@@ -423,12 +423,20 @@ pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: u
                     if *empty { p.rect_stroke(r, 0, Stroke::new(1.0, c), egui::StrokeKind::Inside); } else { p.rect_filled(r, 0, c); }
                 }
             }
-            Shape::Band { cond, a, b, color } => {
-                let c = col(color, k).gamma_multiply(0.16);
+            Shape::Band { cond, a, b, color, color2 } => {
+                let fill = |c: Color32| c.gamma_multiply(0.16);
+                // DRAWBAND paints each side in its own colour and a DRAWNULL side stays clear;
+                // FILLRGN has one colour either way (the palette's when it names none)
+                let (c1, c2) = match color2 {
+                    Some(c2) => (color.as_deref().and_then(script_color).map(fill), c2.as_deref().and_then(script_color).map(fill)),
+                    None => { let c = fill(col(color, k)); (Some(c), Some(c)) }
+                };
                 for i in i0..i1 {
                     let on = |j: usize| cond.as_ref().is_none_or(|c| c.get(j).copied().unwrap_or(0.0) != 0.0);
                     if !on(i) || !on(i + 1) { continue; }
                     let (Some(a0), Some(a1), Some(b0), Some(b1)) = (at(a, i), at(a, i + 1), at(b, i), at(b, i + 1)) else { continue };
+                    let c = if a0 >= b0 { c1 } else { c2 };
+                    let Some(c) = c else { continue };
                     p.add(egui::Shape::convex_polygon(vec![pos2(x(i), y(a0)), pos2(x(i + 1), y(a1)), pos2(x(i + 1), y(b1)), pos2(x(i), y(b0))], c, Stroke::NONE));
                 }
             }
