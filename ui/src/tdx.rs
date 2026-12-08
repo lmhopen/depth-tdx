@@ -27,6 +27,10 @@ pub enum Shape {
     Segment { c1: Vec<f64>, p1: Vec<f64>, c2: Vec<f64>, p2: Vec<f64>, expand: bool, color: Option<String> },
     /// POLYLINE(cond, price): connect the true bars
     Polyline { cond: Vec<f64>, at: Vec<f64>, color: Option<String> },
+    /// DRAWGBK(cond, c1, c2, ...) / DRAWGBK_DIV(cond, c1, c2, div, ...): the formula's own background over the
+    /// visible area, a gradient from `top` to `bottom` (`across` = left to right, else top to bottom);
+    /// DRAWGBK_DIV's `div` splits it into that many segments along the gradient.
+    Backdrop { cond: Vec<f64>, top: Option<String>, bottom: Option<String>, across: bool, div: f64 },
     /// DRAWSL(cond, price, slope, len, direct): a sloped line starting at the triggering bar
     Slope { cond: Vec<f64>, price: Vec<f64>, slope: Vec<f64>, len: Vec<f64>, direct: Vec<f64>, color: Option<String>, width: f64 },
     /// DRAWTEXT_FIX(cond, x, y, type, text): text at a fraction of the pane (x right, y down)
@@ -34,6 +38,11 @@ pub enum Shape {
     /// DRAWNUMBER_FIX(cond, x, y, type, number)
     FixedNumber { cond: Vec<f64>, x: f64, y: f64, align: u8, vals: Vec<f64>, color: Option<String> },
 }
+
+/// A drawing statement together with its place in the formula. Tongdaxin paints in statement order, so a
+/// STICKLINE written above a line ends up behind it; the chart needs `order` to paint the same way.
+#[derive(Clone)]
+pub struct Painted { pub order: usize, pub shape: Shape }
 
 /// A parameter of a Tongdaxin formula: a named number the formula reads by name (`MA(CLOSE, N1)`).
 /// The editor shows them as a table (name, min, max, default); a formula may have none, and each
@@ -56,7 +65,9 @@ pub struct Tdx { name: String, overlay: bool, params: Vec<Param>, stmts: Vec<Stm
 enum Stmt {
     Assign(String, Expr),
     Plot { name: String, e: Expr, color: Option<String>, hist: bool, nodraw: bool },
-    Draw(Draw),
+    /// A drawing statement. `名称:STICKLINE(...)` also leaves the name bound (to a gap, as before), so a
+    /// later `DRAWTEXT(名称, ...)` in the same formula keeps running instead of failing on an unknown name.
+    Draw(String, Draw),
 }
 
 #[derive(Clone)]
@@ -72,7 +83,9 @@ enum Draw {
     Slope { cond: Expr, price: Expr, slope: Expr, len: Expr, direct: Expr, color: Option<String>, width: f64 },
     FixedText { cond: Expr, x: Expr, y: Expr, align: Expr, text: Expr, color: Option<String> },
     FixedNumber { cond: Expr, x: Expr, y: Expr, align: Expr, num: Expr, color: Option<String> },
-    /// parsed for compatibility, not painted (custom candles / background)
+    /// DRAWGBK / DRAWGBK_DIV: the background colours are expressions (`RGB(33,47,58)`), resolved when run
+    Backdrop { cond: Expr, top: Expr, bottom: Expr, across: Expr, div: Expr },
+    /// parsed for compatibility, not painted (custom candles)
     Ignore,
 }
 
@@ -149,7 +162,7 @@ impl Tdx {
     pub fn run_with(&self, bars: &[Bar], values: &std::collections::BTreeMap<String, f64>) -> Out {
         // parameters are constants the formula reads by name, before any assignment
         let vars = self.params.iter().map(|p| (p.name.clone(), Val::Num(values.get(&p.name).copied().unwrap_or(p.def)))).collect();
-        let mut ev = Ev { bars, n: bars.len(), vars, arena: vec![], shapes: vec![] };
+        let mut ev = Ev { bars, n: bars.len(), vars, arena: vec![], shapes: vec![], at: 0 };
         match ev.exec(&self.stmts) {
             Ok(plots) => Out { name: self.name.clone(), plots, shapes: ev.shapes, overlay: self.overlay, err: None },
             Err(e) => Out { name: self.name.clone(), plots: vec![], shapes: vec![], overlay: self.overlay, err: Some(e) },
@@ -394,6 +407,11 @@ impl Parser {
                     let e = self.expr()?;
                     let m = self.mods()?;
                     self.eat(&Tok::Semi);
+                    // `名称:STICKLINE(...)`: Tongdaxin only uses the name as the drawing's label. Read as a
+                    // plotted line it would be a gap (STICKLINE has no value), so the bars never showed.
+                    if let EK::Call(f, args) = &e.k {
+                        if let Some(d) = draw(f, args.clone(), m.color.clone(), m.linethick, line)? { return Ok(Stmt::Draw(name, d)); }
+                    }
                     Ok(Stmt::Plot { name, e, color: m.color, hist: m.hist, nodraw: m.nodraw })
                 }
                 Tok::LP => {
@@ -402,7 +420,7 @@ impl Parser {
                     self.eat(&Tok::Semi);
                     // a drawing function paints; any other call is a plotted line, e.g. IF(...)
                     match draw(&name, args.clone(), m.color.clone(), m.linethick, line)? {
-                        Some(d) => Ok(Stmt::Draw(d)),
+                        Some(d) => Ok(Stmt::Draw(String::new(), d)),
                         None => Ok(Stmt::Plot { name: String::new(), e: Expr { line, k: EK::Call(name, args) }, color: m.color, hist: m.hist, nodraw: m.nodraw }),
                     }
                 }
@@ -589,8 +607,12 @@ fn draw(name: &str, args: Vec<Expr>, color: Option<String>, linethick: f64, line
         "POLYLINE" | "PLOYLINE" => Draw::Polyline { cond: a(0)?, at: a(1)?, color },
         "DRAWTEXT_FIX" => Draw::FixedText { cond: a(0)?, x: a(1)?, y: a(2)?, align: a(3)?, text: a(4)?, color },
         "DRAWNUMBER_FIX" => Draw::FixedNumber { cond: a(0)?, x: a(1)?, y: a(2)?, align: a(3)?, num: a(4)?, color },
-        // parsed, not painted: a custom candle or a pane background
-        "DRAWKLINE" | "DRAWGBK" | "DRAWGBK_DIV" | "DRAWRECTREL" | "DRAWRECT" => Draw::Ignore,
+        // DRAWGBK(COND,COLOR1,COLOR2,是否横向渐进,...): argument 4 picks the gradient's direction (0 across,
+        // 1 down); DRAWGBK_DIV adds the number of segments to split it into. A BMP name (argument 5) is ignored.
+        "DRAWGBK" | "DRAWGBK_DIV" => Draw::Backdrop {
+            cond: a(0)?, top: a(1)?, bottom: a(2)?, across: num(3, 0.0), div: num(4, 0.0),
+        },
+        "DRAWKLINE" | "DRAWRECTREL" | "DRAWRECT" => Draw::Ignore,
         "DRAWSL" => Draw::Slope { cond: a(0)?, price: a(1)?, slope: a(2)?, len: a(3)?, direct: a(4)?, color, width: linethick },
         _ => return Ok(None),
     }))
@@ -603,17 +625,22 @@ struct Ev<'a> {
     n: usize,
     vars: HashMap<String, Val>,
     arena: Vec<Rc<Vec<f64>>>,
-    shapes: Vec<Shape>,
+    shapes: Vec<Painted>,
+    /// the statement being executed, its paint order
+    at: usize,
 }
 
 impl<'a> Ev<'a> {
     fn series(&mut self, v: Vec<f64>) -> Val { self.arena.push(Rc::new(v)); Val::Ser((self.arena.len() - 1) as u32) }
+    /// queue one drawing statement for the current statement's place in the formula
+    fn paint(&mut self, shape: Shape) { self.shapes.push(Painted { order: self.at, shape }); }
     fn vec(&self, v: Val) -> Vec<f64> { match v { Val::Num(x) => vec![x; self.n], Val::Ser(i) => (*self.arena[i as usize]).clone() } }
     fn num(&self, v: Val) -> f64 { match v { Val::Num(x) => x, Val::Ser(k) => self.arena[k as usize].iter().rev().find(|x| x.is_finite()).copied().unwrap_or(f64::NAN) } }
 
     fn exec(&mut self, stmts: &[Stmt]) -> Result<Vec<Plot>, String> {
         let mut plots = vec![];
-        for s in stmts {
+        for (at, s) in stmts.iter().enumerate() {
+            self.at = at;
             match s {
                 Stmt::Assign(name, e) => { let v = self.eval(e)?; self.vars.insert(name.clone(), v); }
                 Stmt::Plot { name, e, color, hist, nodraw } => {
@@ -621,9 +648,15 @@ impl<'a> Ev<'a> {
                     self.vars.insert(name.clone(), v);
                     if plots.len() >= 64 { return Err(format!("more than 64 plots (at {name})")); }
                     // NODRAW keeps its values for the legend, the drawing code skips the line itself
-                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw: *nodraw, vals: self.vec(v) });
+                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw: *nodraw, vals: self.vec(v), order: at });
                 }
-                Stmt::Draw(d) => self.draw(d)?,
+                Stmt::Draw(name, d) => {
+                    if !name.is_empty() {
+                        let gap = self.series(vec![f64::NAN; self.n]);
+                        self.vars.insert(name.clone(), gap);
+                    }
+                    self.draw(d)?;
+                }
             }
         }
         Ok(plots)
@@ -706,15 +739,68 @@ impl<'a> Ev<'a> {
             "TOTALBARSCOUNT" => vec![self.n as f64; self.n],
             "CURRBARSCOUNT" => (0..self.n).map(|i| (self.n - i) as f64).collect(),
             "ISLASTBAR" => (0..self.n).map(|i| if i + 1 == self.n { 1.0 } else { 0.0 }).collect(),
-            // board / date / system-indicator names have no crypto meaning here: a missing value,
-            // never an error in a formula copied from Tongdaxin
-            "CAPITAL" | "FINANCE" | "DYNAINFO" | "HYBLOCK" | "DYBLOCK" | "GNBLOCK" | "FGBLOCK" | "DATE" | "CCI"
-            | "FROMOPEN" | "PERIOD" | "WEEKDAY" | "DCLOSE" | "DVOL" | "DDX" | "DDZ" | "TOTALCAPITAL"
-            | "LARGEINTRDVOL" | "INDEXC" | "INDEXO" | "INDEXH" | "INDEXL" | "INDEXV" | "INDEXA"
-            | "INDEXADV" | "INDEXDEC" | "HY_INDEXC" | "HY_INDEXO" | "HY_INDEXH" | "HY_INDEXL" | "HY_INDEXV"
-            | "MTM" | "MACD" | "RSI" | "KDJ" | "OBV" | "BBI" | "HSL" | "AMO" | "CODE" | "BARSTATUS"
-            | "TOTALFZNUM" | "ACTINVOL" | "LARGEOUTTRDVOL" | "SETCODE" | "HY_INDEXA" | "HY_INDEXADV"
-            | "HY_INDEXDEC" | "TRADENUM" | "ACTOUTVOL" | "HSCOL" | "ZSTJJ" => vec![f64::NAN; self.n],
+            // the date, the session and the standard system indicators all follow from the bars
+            "DATE" => b.iter().map(|x| {
+                let (y, m, d) = civil_from_days(x.t.div_euclid(86_400_000));
+                (y * 10000 + m as i64 * 100 + d as i64) as f64
+            }).collect(),
+            // Monday is 1, as in Tongdaxin
+            "WEEKDAY" => b.iter().map(|x| (x.t.div_euclid(86_400_000) + 3).rem_euclid(7) + 1).map(|x| x as f64).collect(),
+            "PERIOD" => vec![period_code(b) as f64; self.n],
+            // minutes since the trading day opened; crypto trades around the clock, so from 00:00 UTC
+            "FROMOPEN" => b.iter().map(|x| x.t.div_euclid(60_000).rem_euclid(1440) as f64).collect(),
+            "BARSTATUS" => (0..self.n).map(|i| if i == 0 { 1.0 } else if i + 1 == self.n { 2.0 } else { 0.0 }).collect(),
+            // nothing goes ex-rights in crypto: the adjusted close and volume are the plain ones
+            "DCLOSE" => b.iter().map(|x| x.c).collect(),
+            "DVOL" => b.iter().map(|x| x.vol).collect(),
+            "AMO" => b.iter().map(|x| x.vol * x.c).collect(),
+            "CCI" => {
+                let h: Vec<f64> = b.iter().map(|x| x.h).collect();
+                let l: Vec<f64> = b.iter().map(|x| x.l).collect();
+                let c: Vec<f64> = b.iter().map(|x| x.c).collect();
+                cci(&h, &l, &c, 14)
+            }
+            "RSI" => {
+                let c: Vec<f64> = b.iter().map(|x| x.c).collect();
+                rsi(&c, 6)
+            }
+            "KDJ" => {
+                let h: Vec<f64> = b.iter().map(|x| x.h).collect();
+                let l: Vec<f64> = b.iter().map(|x| x.l).collect();
+                let c: Vec<f64> = b.iter().map(|x| x.c).collect();
+                kdj(&h, &l, &c, 9)
+            }
+            "MTM" => {
+                let c: Vec<f64> = b.iter().map(|x| x.c).collect();
+                c.iter().zip(ref_(&c, 12)).map(|(a, b)| a - b).collect()
+            }
+            "OBV" => {
+                let c: Vec<f64> = b.iter().map(|x| x.c).collect();
+                let v: Vec<f64> = b.iter().map(|x| x.vol).collect();
+                obv(&c, &v)
+            }
+            "BBI" => {
+                let c: Vec<f64> = b.iter().map(|x| x.c).collect();
+                bbi(&c)
+            }
+            // share counts, board and index membership and level-2 order flow are not in a crypto
+            // feed: a gap, never an error in a formula copied from Tongdaxin
+            "CAPITAL" | "FINANCE" | "DYNAINFO" | "HYBLOCK" | "DYBLOCK" | "GNBLOCK" | "FGBLOCK"
+            | "DDX" | "DDZ" | "TOTALCAPITAL" | "LARGEINTRDVOL" | "INDEXC" | "INDEXO" | "INDEXH"
+            | "INDEXL" | "INDEXV" | "INDEXA" | "INDEXADV" | "INDEXDEC" | "HY_INDEXC" | "HY_INDEXO"
+            | "HY_INDEXH" | "HY_INDEXL" | "HY_INDEXV" | "HSL" | "CODE" | "TOTALFZNUM" | "ACTINVOL"
+            | "LARGEOUTTRDVOL" | "SETCODE" | "HY_INDEXA" | "HY_INDEXADV" | "HY_INDEXDEC"
+            | "TRADENUM" | "ACTOUTVOL" | "HSCOL" | "ZSTJJ" => vec![f64::NAN; self.n],
+            // a formula may use `MACD` without defining it: Tongdaxin's system MACD output is the
+            // histogram (DIF-DEA)*2 with the default 12 / 26 / 9
+            "MACD" => {
+                let c: Vec<f64> = b.iter().map(|x| x.c).collect();
+                let fast = ema(&c, 12);
+                let slow = ema(&c, 26);
+                let dif: Vec<f64> = fast.iter().zip(&slow).map(|(a, b)| a - b).collect();
+                let dea = ema(&dif, 9);
+                dif.iter().zip(&dea).map(|(a, b)| (a - b) * 2.0).collect()
+            }
             "TR" => (0..self.n).map(|i| {
                 let x = &b[i];
                 let pc = if i == 0 { x.c } else { b[i - 1].c };
@@ -957,7 +1043,7 @@ impl<'a> Ev<'a> {
             | "HY_INDEXA" | "HY_INDEXADV" | "HY_INDEXDEC"
             | "EXTDATA_USER" | "STR2CON" | "NAMEINCLUDE" | "EXTERNVALUE" | "INSUM" | "INSORT"
             | "DTPRICE" | "PEAK" => self.series(vec![f64::NAN; n]),
-            // pane decorations: parsed, not painted
+            // pane decorations: no value of their own when used in an expression
             "DRAWRECTREL" | "DRAWRECT" | "DRAWGBK" | "DRAWGBK_DIV" | "DRAWKLINE" | "DRAWICON"
             | "DRAWTEXT" | "DRAWTEXT_FIX" | "DRAWNUMBER" | "DRAWNUMBER_FIX" | "DRAWLINE" | "DRAWSL"
             | "DRAWBAND" | "POLYLINE" | "PLOYLINE" | "STICKLINE" | "FILLRGN" | "VERTLINE" | "HORLINE"
@@ -968,7 +1054,17 @@ impl<'a> Ev<'a> {
             "FRACPART" => { need(1)?; let x = self.vec(arg(0)); self.series(x.into_iter().map(|v| v - v.trunc()).collect()) }
             "ROUND2" => { need(1)?; let x = self.vec(arg(0)); self.series(x.into_iter().map(|v| (v * 100.0).round() / 100.0).collect()) }
             "DEVSQ" => { need(2)?; let x = self.vec(arg(0)); self.series(devsq(&x, self.num(arg(1)) as usize)) }
-            "DAYTODATE" | "TOPRANGE" | "PPART" | "PWINNER" | "LWINNER" | "FILTERX" | "CCI"
+            // CCI(N) is the system CCI indicator's line, as a formula may call it
+            "CCI" => {
+                need(1)?;
+                let (h, l, c): (Vec<f64>, Vec<f64>, Vec<f64>) = (
+                    self.bars.iter().map(|b| b.h).collect(),
+                    self.bars.iter().map(|b| b.l).collect(),
+                    self.bars.iter().map(|b| b.c).collect(),
+                );
+                self.series(cci(&h, &l, &c, self.num(arg(0)) as usize))
+            }
+            "DAYTODATE" | "TOPRANGE" | "PPART" | "PWINNER" | "LWINNER" | "FILTERX"
             => self.series(vec![f64::NAN; n]),
             _ => return Err(format!("unknown function {name} (line {line})")),
         })
@@ -980,19 +1076,19 @@ impl<'a> Ev<'a> {
                 let c = self.eval(cond)?; let c = self.vec(c);
                 let a = self.eval(at)?; let a = self.vec(a);
                 let t = self.text(text);
-                if !t.is_empty() { self.shapes.push(Shape::Text { cond: c, at: a, text: t, color: color.clone() }); }
+                if !t.is_empty() { self.paint(Shape::Text { cond: c, at: a, text: t, color: color.clone() }); }
             }
             Draw::Number { cond, at, num, color } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
                 let a = self.eval(at)?; let a = self.vec(a);
                 let v = self.eval(num)?; let v = self.vec(v);
-                self.shapes.push(Shape::Number { cond: c, at: a, vals: v, color: color.clone() });
+                self.paint(Shape::Number { cond: c, at: a, vals: v, color: color.clone() });
             }
             Draw::Icon { cond, at, icon, color } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
                 let a = self.eval(at)?; let a = self.vec(a);
                 let i = self.eval(icon)?; let i = self.num(i);
-                self.shapes.push(Shape::Icon { cond: c, at: a, icon: i as i32, color: color.clone() });
+                self.paint(Shape::Icon { cond: c, at: a, icon: i as i32, color: color.clone() });
             }
             Draw::Stick { cond, p1, p2, width, empty, color } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
@@ -1000,7 +1096,7 @@ impl<'a> Ev<'a> {
                 let y = self.eval(p2)?; let y = self.vec(y);
                 let w = self.eval(width)?; let w = self.num(w);
                 let e = self.eval(empty)?; let e = self.num(e);
-                self.shapes.push(Shape::Stick { cond: c, p1: x, p2: y, width: if w > 0.0 { w } else { 1.0 }, empty: e != 0.0, color: color.clone() });
+                self.paint(Shape::Stick { cond: c, p1: x, p2: y, width: if w > 0.0 { w } else { 1.0 }, empty: e != 0.0, color: color.clone() });
             }
             Draw::Band { a, ca, b, cb } => {
                 let x = self.eval(a)?; let x = self.vec(x);
@@ -1008,13 +1104,13 @@ impl<'a> Ev<'a> {
                 let c1 = self.color(ca);
                 let c2 = self.color(cb);
                 // each side keeps its own colour; DRAWNULL on one side means that side has none
-                self.shapes.push(Shape::Band { cond: None, a: x, b: y, color: c1, color2: Some(c2) });
+                self.paint(Shape::Band { cond: None, a: x, b: y, color: c1, color2: Some(c2) });
             }
             Draw::Fill { cond, a, b, color } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
                 let x = self.eval(a)?; let x = self.vec(x);
                 let y = self.eval(b)?; let y = self.vec(y);
-                self.shapes.push(Shape::Band { cond: Some(c), a: x, b: y, color: color.clone(), color2: None });
+                self.paint(Shape::Band { cond: Some(c), a: x, b: y, color: color.clone(), color2: None });
             }
             Draw::Line { c1, p1, c2, p2, expand, color } => {
                 let a = self.eval(c1)?; let a = self.vec(a);
@@ -1022,12 +1118,12 @@ impl<'a> Ev<'a> {
                 let b = self.eval(c2)?; let b = self.vec(b);
                 let y = self.eval(p2)?; let y = self.vec(y);
                 let e = self.eval(expand)?; let e = self.num(e);
-                self.shapes.push(Shape::Segment { c1: a, p1: x, c2: b, p2: y, expand: e != 0.0, color: color.clone() });
+                self.paint(Shape::Segment { c1: a, p1: x, c2: b, p2: y, expand: e != 0.0, color: color.clone() });
             }
             Draw::Polyline { cond, at, color } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
                 let a = self.eval(at)?; let a = self.vec(a);
-                self.shapes.push(Shape::Polyline { cond: c, at: a, color: color.clone() });
+                self.paint(Shape::Polyline { cond: c, at: a, color: color.clone() });
             }
             Draw::FixedText { cond, x, y, align, text, color } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
@@ -1035,7 +1131,7 @@ impl<'a> Ev<'a> {
                 let fy = self.eval(y)?; let fy = self.num(fy);
                 let al = self.eval(align)?; let al = self.num(al);
                 let t = self.text(text);
-                if !t.is_empty() { self.shapes.push(Shape::FixedText { cond: c, x: fx, y: fy, align: al as u8, text: t, color: color.clone() }); }
+                if !t.is_empty() { self.paint(Shape::FixedText { cond: c, x: fx, y: fy, align: al as u8, text: t, color: color.clone() }); }
             }
             Draw::FixedNumber { cond, x, y, align, num, color } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
@@ -1043,7 +1139,7 @@ impl<'a> Ev<'a> {
                 let fy = self.eval(y)?; let fy = self.num(fy);
                 let al = self.eval(align)?; let al = self.num(al);
                 let v = self.eval(num)?; let v = self.vec(v);
-                self.shapes.push(Shape::FixedNumber { cond: c, x: fx, y: fy, align: al as u8, vals: v, color: color.clone() });
+                self.paint(Shape::FixedNumber { cond: c, x: fx, y: fy, align: al as u8, vals: v, color: color.clone() });
             }
             Draw::Slope { cond, price, slope, len, direct, color, width } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
@@ -1051,7 +1147,16 @@ impl<'a> Ev<'a> {
                 let s = self.eval(slope)?; let s = self.vec(s);
                 let l = self.eval(len)?; let l = self.vec(l);
                 let d = self.eval(direct)?; let d = self.vec(d);
-                self.shapes.push(Shape::Slope { cond: c, price: p, slope: s, len: l, direct: d, color: color.clone(), width: *width });
+                self.paint(Shape::Slope { cond: c, price: p, slope: s, len: l, direct: d, color: color.clone(), width: *width });
+            }
+            Draw::Backdrop { cond, top, bottom, across, div } => {
+                let c = self.eval(cond)?; let c = self.vec(c);
+                let t = self.color(top);
+                let b = self.color(bottom);
+                let ax = self.eval(across)?; let ax = self.num(ax);
+                let d = self.eval(div)?; let d = self.num(d);
+                // a colourless DRAWGBK has nothing to put behind the chart
+                if t.is_some() || b.is_some() { self.paint(Shape::Backdrop { cond: c, top: t, bottom: b, across: ax != 1.0, div: d }); }
             }
             Draw::Ignore => {}
         }
@@ -1424,6 +1529,72 @@ fn sma(x: &[f64], n: usize, m: f64) -> Vec<f64> {
         o[i] = y;
     }
     o
+}
+
+/// The `PERIOD` code of the bars on screen: 0/1/2/3/4 for 1/5/15/30/60 minutes, 5 daily, 6 weekly,
+/// 7 monthly, and 8 for any other intraday span (Tongdaxin's "multi-minute").
+fn period_code(b: &[Bar]) -> u8 {
+    let mut gaps: Vec<i64> = b.windows(2).map(|w| (w[1].t - w[0].t) / 60_000).filter(|d| *d > 0).collect();
+    gaps.sort_unstable();
+    let m = gaps.get(gaps.len() / 2).copied().unwrap_or(1440);
+    match m {
+        0..=1 => 0,
+        2..=5 => 1,
+        6..=15 => 2,
+        16..=30 => 3,
+        31..=60 => 4,
+        1440 => 5,
+        10080 => 6,
+        43_200..=44_640 => 7,
+        _ => 8,
+    }
+}
+
+/// CCI(N), the typical price's distance from its mean in mean deviations.
+fn cci(h: &[f64], l: &[f64], c: &[f64], n: usize) -> Vec<f64> {
+    let typ: Vec<f64> = h.iter().zip(l).zip(c).map(|((h, l), c)| (h + l + c) / 3.0).collect();
+    let (avg, dev) = (ma(&typ, n), avedev(&typ, n));
+    typ.iter().zip(&avg).zip(&dev)
+        .map(|((t, a), d)| if *d > 0.0 { (t - a) / (0.015 * d) } else { f64::NAN })
+        .collect()
+}
+
+/// The RSI of `n` bars: the share of the moves that were up, smoothed with SMA(…, n, 1).
+fn rsi(c: &[f64], n: usize) -> Vec<f64> {
+    let ch: Vec<f64> = c.iter().zip(ref_(c, 1)).map(|(a, b)| a - b).collect();
+    let up: Vec<f64> = ch.iter().map(|d| if d.is_finite() && *d > 0.0 { *d } else if d.is_finite() { 0.0 } else { f64::NAN }).collect();
+    let abs: Vec<f64> = ch.iter().map(|d| d.abs()).collect();
+    let (u, a) = (sma(&up, n, 1.0), sma(&abs, n, 1.0));
+    u.iter().zip(&a).map(|(u, a)| if *a > 0.0 { u / a * 100.0 } else { f64::NAN }).collect()
+}
+
+/// The K line of KDJ(N,3,3); its D and J lines are SMA(K,3,1) and 3K-2D.
+fn kdj(h: &[f64], l: &[f64], c: &[f64], n: usize) -> Vec<f64> {
+    let (hh, ll) = (hhv(h, n as i64), llv(l, n as i64));
+    let rsv: Vec<f64> = c.iter().zip(&hh).zip(&ll)
+        .map(|((c, h), l)| if h > l { (c - l) / (h - l) * 100.0 } else { f64::NAN })
+        .collect();
+    sma(&rsv, 3, 1.0)
+}
+
+/// OBV: running volume, added on up bars and subtracted on down bars.
+fn obv(c: &[f64], v: &[f64]) -> Vec<f64> {
+    let mut o = vec![f64::NAN; c.len()];
+    let mut run = 0.0;
+    for i in 0..c.len() {
+        if !c[i].is_finite() || !v[i].is_finite() { continue; }
+        if i > 0 && c[i - 1].is_finite() {
+            if c[i] > c[i - 1] { run += v[i]; } else if c[i] < c[i - 1] { run -= v[i]; }
+        }
+        o[i] = run;
+    }
+    o
+}
+
+/// BBI: the average of the 3, 6, 12 and 24 bar moving averages.
+fn bbi(c: &[f64]) -> Vec<f64> {
+    let (m3, m6, m12, m24) = (ma(c, 3), ma(c, 6), ma(c, 12), ma(c, 24));
+    (0..c.len()).map(|i| (m3[i] + m6[i] + m12[i] + m24[i]) / 4.0).collect()
 }
 
 fn wma(x: &[f64], n: usize) -> Vec<f64> {
@@ -1811,7 +1982,7 @@ impl Shape {
             Shape::Band { a, b, .. } => { add(a, out); add(b, out); }
             Shape::Text { at, .. } | Shape::Number { at, .. } | Shape::Icon { at, .. } | Shape::Polyline { at, .. } => add(at, out),
             Shape::Slope { price, .. } => add(price, out),
-            Shape::FixedText { .. } | Shape::FixedNumber { .. } => {}
+            Shape::FixedText { .. } | Shape::FixedNumber { .. } | Shape::Backdrop { .. } => {}
         }
     }
 }
@@ -2001,6 +2172,68 @@ B:A,COLORRED;", 6);
     }
 
     #[test]
+    fn system_indicator_names_compute_instead_of_staying_nan() {
+        // a copied formula refers to these without defining them; they must be the system values
+        let o = run("A:CCI;
+B:RSI;
+C2:KDJ;
+D:MTM;
+E:OBV;
+F:BBI;
+G:DATE;
+H:WEEKDAY;
+I:PERIOD;
+J:FROMOPEN;
+K:DCLOSE;
+L:DVOL;
+M:AMO;
+N:BARSTATUS;
+P:CCI(14);", 40);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 15);
+        for p in &o.plots {
+            assert!(p.vals.iter().any(|v| v.is_finite()), "{} is still empty", p.title);
+        }
+        // 40 one-minute bars from the epoch: 1970-01-01 was a Thursday, the period is 1 minute
+        assert_eq!(o.plots[6].vals[0], 19_700_101.0);
+        assert_eq!(o.plots[7].vals[0], 4.0);
+        assert_eq!(o.plots[8].vals[0], 0.0);
+        assert_eq!((o.plots[13].vals[0], o.plots[13].vals[39]), (1.0, 2.0));
+        // a monotone climb is a full RSI and a K near the top of its range
+        assert!(o.plots[1].vals[39] > 99.0);
+        assert!(o.plots[2].vals[39] > 80.0);
+        assert!(o.plots[14].vals[39].is_finite(), "CCI(14) as a call");
+    }
+
+    #[test]
+    fn a_bare_macd_is_the_system_histogram() {
+        // `TDX技术_新主力露底答` ends with `背离强度底:IF(VALUEWHEN(MACD<0,...))` and never defines
+        // MACD, so it means the system MACD output; it used to be an all-NaN placeholder and the
+        // whole line stayed empty.
+        let mut b = bars(60);
+        for (i, x) in b.iter_mut().enumerate() {
+            x.c = 100.0 + (i as f64 * 0.7).sin() * 6.0;
+            x.h = x.c + 1.0;
+            x.l = x.c - 1.0;
+        }
+        let c: Vec<f64> = b.iter().map(|x| x.c).collect();
+        let (fast, slow) = (ema(&c, 12), ema(&c, 26));
+        let dif: Vec<f64> = fast.iter().zip(&slow).map(|(a, b)| a - b).collect();
+        let dea = ema(&dif, 9);
+        let want: Vec<f64> = dif.iter().zip(&dea).map(|(a, b)| (a - b) * 2.0).collect();
+        let o = Tdx::parse("M:MACD;", "x").unwrap().run(&b);
+        assert_eq!(o.err, None);
+        assert!(o.plots[0].vals.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-9));
+        assert!(want.iter().any(|v| *v < 0.0), "the test bars swing both ways");
+
+        let src = "背离强度底:IF(VALUEWHEN(MACD<0,ABS(MACD)*1000/C)>100,100,VALUEWHEN(MACD<0,ABS(MACD)*1000/C)),COLORGREEN;";
+        let o = Tdx::parse(src, "x").unwrap().run(&b);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 1);
+        assert!(o.plots[0].vals.iter().any(|v| v.is_finite() && *v > 0.0), "the line has values");
+    }
+
+    #[test]
     fn logic_and_cross() {
         let src = "X:IF(CROSS(C,REF(C,1)),1,0);\nY:IF(C>REF(C,1) AND C>100,1,0);";
         // the test bars only rise, so C never crosses above its previous close
@@ -2020,10 +2253,41 @@ B:A,COLORRED;", 6);
         let o = run("DRAWTEXT(C>101, H, '买入'),COLORRED;\nSTICKLINE(C>101, O, C, 1, 0),COLORSTICK;\nDRAWICON(C>101, L, 1);\nDRAWBAND(C, RGB(255,0,0), REF(C,1), RGB(0,255,0));", 6);
         assert_eq!(o.err, None);
         assert_eq!(o.shapes.len(), 4);
-        assert!(matches!(&o.shapes[0], Shape::Text { text, color, .. } if text == "买入" && color.as_deref() == Some("#ff4d4d")));
-        assert!(matches!(&o.shapes[1], Shape::Stick { .. }));
-        assert!(matches!(&o.shapes[2], Shape::Icon { icon: 1, .. }));
-        assert!(matches!(&o.shapes[3], Shape::Band { color: Some(c), color2: Some(Some(c2)), .. } if c == "#ff0000" && c2 == "#00ff00"));
+        assert!(matches!(&o.shapes[0].shape, Shape::Text { text, color, .. } if text == "买入" && color.as_deref() == Some("#ff4d4d")));
+        assert!(matches!(&o.shapes[1].shape, Shape::Stick { .. }));
+        assert!(matches!(&o.shapes[2].shape, Shape::Icon { icon: 1, .. }));
+        assert!(matches!(&o.shapes[3].shape, Shape::Band { color: Some(c), color2: Some(Some(c2)), .. } if c == "#ff0000" && c2 == "#00ff00"));
+    }
+
+    #[test]
+    fn a_named_drawing_statement_still_paints() {
+        // `运钞吸筹1:STICKLINE(...)` names a drawing, it does not plot a line: the bars have to be painted
+        // (this formula's gradient bars never appeared before because the name turned them into a gap)
+        let o = run("V7:=H-L;
+运钞吸筹1:STICKLINE(V7,0,V7,6,0),COLOR0000FF;
+运钞吸筹7:STICKLINE(V7,0,V7,0,0),COLORFF99FF;", 6);
+        assert_eq!(o.err, None);
+        assert!(o.plots.is_empty(), "a named drawing paints, it is not a plot");
+        assert_eq!(o.shapes.len(), 2);
+        // COLOR0000FF is 0xBBGGRR in Tongdaxin, so that is red
+        assert!(matches!(&o.shapes[0].shape, Shape::Stick { width: 6.0, color: Some(c), .. } if c == "#ff0000"));
+        assert!(matches!(&o.shapes[1].shape, Shape::Stick { color: Some(c), .. } if c == "#ff99ff"));
+        // the name stays bound (a gap, as it always was), so a formula that reads it later still runs
+        let o = run("A:STICKLINE(C>101,0,10,3,0),COLORRED;
+B:A*2;", 6);
+        assert_eq!(o.err, None);
+        assert_eq!(o.shapes.len(), 1);
+        assert_eq!(o.plots.len(), 1, "B is still a plot");
+    }
+
+    #[test]
+    fn drawings_keep_their_place_among_the_lines() {
+        // Tongdaxin paints in statement order: the chart needs every plot and drawing's position, so a
+        // STICKLINE above a line is painted first (behind that line)
+        let o = run("STICKLINE(C>0, 0, 10, 4, 0),COLORRED;\nA:MA(C,5);\nSTICKLINE(C>0, 5, 15, 4, 0),COLORBLUE;", 6);
+        assert_eq!(o.err, None);
+        assert_eq!(o.shapes.len(), 2);
+        assert_eq!((o.shapes[0].order, o.plots[0].order, o.shapes[1].order), (0, 1, 2));
     }
 
     #[test]
@@ -2033,7 +2297,7 @@ B:A,COLORRED;", 6);
         let o = run("A:MA(C,5);\nSTICKLINE(A>0,50,45,2.1.1,0),COLORCYAN;", 8);
         assert_eq!(o.err, None);
         assert_eq!(o.plots[0].vals.len(), 8);
-        assert!(matches!(&o.shapes[0], Shape::Stick { empty: false, .. }));
+        assert!(matches!(&o.shapes[0].shape, Shape::Stick { empty: false, .. }));
     }
 
     #[test]
@@ -2041,7 +2305,7 @@ B:A,COLORRED;", 6);
         // DRAWBAND(A, red, B, DRAWNULL): only the A > B side is filled; the other side has no colour
         let o = run("DRAWBAND(C, RGB(100,0,0), REF(C,1), DRAWNULL);", 6);
         assert_eq!(o.err, None);
-        assert!(matches!(&o.shapes[0], Shape::Band { color: Some(c), color2: Some(None), .. } if c == "#640000"));
+        assert!(matches!(&o.shapes[0].shape, Shape::Band { color: Some(c), color2: Some(None), .. } if c == "#640000"));
     }
 
     #[test]
@@ -2049,7 +2313,7 @@ B:A,COLORRED;", 6);
         // 持币:(IF(C>105,C,DRAWNULL)); STICKLINE(持币,...): the gap bars carry no value and draw nothing
         let o = run("A:(IF(C>105,C,DRAWNULL))*1;\nSTICKLINE(A,50,45,2,0),COLORCYAN;", 10);
         assert_eq!(o.err, None);
-        let Shape::Stick { cond, .. } = &o.shapes[0] else { panic!("expected a stick line") };
+        let Shape::Stick { cond, .. } = &o.shapes[0].shape else { panic!("expected a stick line") };
         assert!(cond[2].is_nan(), "a bar with no value is not drawn");
         assert_eq!(cond[6], 106.0, "a bar with a value keeps it");
     }
@@ -2181,6 +2445,45 @@ B:A,COLORRED;", 6);
         }
         let n = crate::tdx_library::LIBRARY.len();
         assert!(ok * 10 >= n * 9, "{ok}/{n} bundled formulas run");
+    }
+
+    #[test]
+    fn drawgbk_paints_a_background_instead_of_nothing() {
+        let o = run("DRAWGBK(O>0,RGB(33,47,58),RGB(33,47,58),0,0,0);", 6);
+        assert_eq!(o.err, None);
+        assert_eq!(o.shapes.len(), 1);
+        let Shape::Backdrop { cond, top, bottom, across, div } = &o.shapes[0].shape else { panic!("DRAWGBK is a backdrop") };
+        assert!(cond.iter().all(|v| *v == 1.0));
+        assert_eq!((top.as_deref(), bottom.as_deref()), (Some("#212f3a"), Some("#212f3a")));
+        assert!(*across && *div == 0.0, "argument 4 = 0 runs the gradient left to right");
+        // a background is no data value: it must not stretch the pane's scale
+        let mut vals = vec![];
+        o.shapes[0].shape.values(&mut vals);
+        assert!(vals.is_empty());
+        // the condition is kept per bar: the painter fills only the stretches where it holds
+        let off = run("DRAWGBK(C>1000,RGB(1,2,3),RGB(1,2,3),0,0,0);", 6);
+        let Shape::Backdrop { cond, .. } = &off.shapes[0].shape else { panic!("DRAWGBK is a backdrop") };
+        assert!(cond.iter().all(|v| *v == 0.0));
+        // argument 4 = 1 runs it downwards; DRAWGBK_DIV's 5th argument counts the segments
+        let o = run("DRAWGBK_DIV(C>0,RGB(255,0,0),RGB(0,255,0),1,2);", 6);
+        let Shape::Backdrop { top, bottom, across, div, .. } = &o.shapes[0].shape else { panic!("DRAWGBK_DIV is a backdrop") };
+        assert_eq!((top.as_deref(), bottom.as_deref()), (Some("#ff0000"), Some("#00ff00")));
+        assert!(!*across && *div == 2.0, "argument 4 = 1 runs it downwards, argument 5 counts the segments");
+    }
+
+    /// A drawing statement never becomes a plotted line: `名称:STICKLINE(...)` in the library used to be read
+    /// as a value line, so its bars were a gap and never appeared on the chart.
+    #[test]
+    fn no_bundled_drawing_is_read_as_a_line() {
+        for (f, src) in crate::tdx_library::LIBRARY {
+            let Ok(t) = Tdx::parse(src, f) else { continue };
+            for st in &t.stmts {
+                let Stmt::Plot { e, .. } = st else { continue };
+                let EK::Call(name, args) = &e.k else { continue };
+                let drawn = draw(name, args.clone(), None, 0.0, 0).ok().flatten().is_some();
+                assert!(!drawn, "{f}: {name} paints, it must not be read as a line");
+            }
+        }
     }
 
     /// Bulk check of a folder of copied Tongdaxin formulas: `TDX_BULK_DIR=... cargo test ... -- --ignored --nocapture`

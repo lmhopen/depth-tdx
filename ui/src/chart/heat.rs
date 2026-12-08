@@ -6,8 +6,17 @@ pub(super) use charting::orderflow::heat::{BookHeat as HeatCache, TexGeom};
 impl Chart {
     /// Everything behind the candles: grid lines, the watermark and the cross-venue book heatmap.
     pub(super) fn backdrop(&mut self, ui: &Ui, cx: &Cx) {
-        let Cx { a, smarket, live, bars, main, main_plot, time_top, fr, ps, painter, grid, times, lo, hi, .. } = *cx;
+        let Cx { a, smarket, live, bars, i1, main, main_plot, time_top, fr, ps, painter, grid, times, lo, hi, .. } = *cx;
         let y = |v: f64| ps.y(v);
+        // a main-chart formula's DRAWGBK goes behind the candles; the grid and the heatmap stay on top of it
+        let mut outs: Vec<&crate::script::Out> = vec![];
+        if self.main_ind_on { if let Some(o) = &self.main_out { outs.push(o); } }
+        outs.extend(self.overlay_out.iter().map(|o| &**o));
+        outs.extend(self.script_out.iter().filter(|o| o.overlay).map(|o| &**o));
+        for o in outs {
+            if o.err.is_some() { continue; }
+            for k in 0..o.shapes.len() { super::pane::paint_backdrop(&painter, o, k, i1, main_plot); }
+        }
         // grid + price axis (TradingView: faint dotted grid; round levels a shade brighter)
         for v in grid.iter().copied() {
             let yy = y(v);

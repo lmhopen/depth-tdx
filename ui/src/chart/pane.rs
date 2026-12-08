@@ -138,6 +138,11 @@ impl Chart {
         let (vis, hb) = (&bars[i0..=i1], &bars[hi]);
         // the top 18px hold the legend, so lines never run through it
         let inner = cpane::inner(r);
+        // a formula's DRAWGBK background goes in first: the pane name, lines and drawings stay readable on it
+        if let Pane::Script(i) = p {
+            let o = &self.script_out[i as usize];
+            if o.err.is_none() { for k in 0..o.shapes.len() { paint_backdrop(painter, o, k, i1, inner); } }
+        }
         let label = |s: String, col: Color32, x: f32| cpane::label(painter, r, s, col, x);
         // design: pane name 12 medium grey, values tabular (the chart palette's muted is the axis red)
         let title = match p { Pane::Script(i) => self.script_out[i as usize].name.as_str(), _ => t(p.key()) };
@@ -319,7 +324,7 @@ impl Chart {
                 let (o, hov) = (&self.script_out[i as usize], hi);
                 if let Some(e) = &o.err { label(e.clone(), warn(), lx); return None; }
                 let mut seen: Vec<f64> = o.plots.iter().filter(|p| !p.nodraw).flat_map(|p| p.vals[i0..=i1].iter().copied().filter(|v| v.is_finite())).collect();
-                for s in &o.shapes { s.values(&mut seen); }
+                for s in &o.shapes { s.shape.values(&mut seen); }
                 // only NODRAW lines: nothing to draw or scale, but their names and values still show
                 if seen.is_empty() {
                     for (k, pl) in o.plots.iter().enumerate() {
@@ -335,7 +340,15 @@ impl Chart {
                 zero_line(lo, hi);
                 let zy = y_of(0.0, lo, hi, inner);
                 let bw = (self.bar_w * 0.7).max(1.0);
+                // Tongdaxin paints in statement order: a drawing goes in where the formula wrote it, so a
+                // STICKLINE above a line stays behind that line instead of covering it
+                let yv = |v: f64| y_of(v, lo, hi, inner);
+                let mut next = 0;
+                let mut flush = |upto: usize| {
+                    while next < o.shapes.len() && o.shapes[next].order < upto { draw_shape(painter, o, next, i0, i1, fr, &yv, inner, self.bar_w); next += 1; }
+                };
                 for (k, pl) in o.plots.iter().enumerate() {
+                    flush(pl.order);
                     let col = pl.color.as_deref().and_then(script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
                     // NODRAW: no line/bars, the legend entry below still shows
                     if !pl.nodraw && pl.hist {
@@ -357,9 +370,7 @@ impl Chart {
                         lx = label(s, if pl.hist && pl.color.is_none() { if *v >= 0.0 { up() } else { dn() } } else { col }, lx);
                     }
                 }
-                // Tongdaxin drawings (DRAWTEXT / DRAWICON / STICKLINE / DRAWBAND / ...) on the pane's scale
-                let yv = |v: f64| y_of(v, lo, hi, inner);
-                draw_shapes(painter, o, i0, i1, fr, &yv, inner, self.bar_w);
+                flush(usize::MAX);
                 axis(lo, hi, &fmt_big);
             }
             // option-implied, sampled live from the chains (saved across restarts): the last minute
@@ -404,10 +415,60 @@ impl Chart {
     }
 }
 
-/// A Tongdaxin formula's drawing statements: x from the bar frame, y from the caller's value scale (the pane's own
-/// range, or the price scale when the formula overlays the candles).
+/// One of a Tongdaxin formula's drawing statements: x from the bar frame, y from the caller's value scale (the
+/// pane's own range, or the price scale when the formula overlays the candles).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: usize, i1: usize, fr: &Frame, y: &dyn Fn(f64) -> f32, clip: Rect, bw: f32) {
+/// DRAWGBK / DRAWGBK_DIV: a formula's own background. Tongdaxin fills the whole area while the condition holds,
+/// with a gradient from its first colour to its second (left to right, or top to bottom when the formula's 4th
+/// argument asks for that; `DRAWGBK_DIV` splits it into `div` segments along the way). Painted before everything
+/// else in the pane, so lines, candles and drawings stay on top of it.
+pub(super) fn paint_backdrop(painter: &egui::Painter, o: &crate::script::Out, k: usize, last: usize, clip: Rect) {
+    use crate::tdx::Shape;
+    let Shape::Backdrop { cond, top, bottom, across, div } = &o.shapes[k].shape else { return };
+    // a background is a state, not a per-bar mark: Tongdaxin fills the window while the current bar's condition
+    // holds, so a bull/bear backdrop follows the newest bar instead of painting every colour it ever was
+    if !cond.get(last).copied().is_some_and(|v| v.is_finite() && v != 0.0) { return }
+    let (c1, c2) = (top.as_deref().and_then(script_color), bottom.as_deref().and_then(script_color));
+    // one colour given: the whole background is that colour
+    let (c1, c2) = match (c1, c2) {
+        (Some(a), Some(b)) => (a, b),
+        (Some(a), None) => (a, a),
+        (None, Some(b)) => (b, b),
+        (None, None) => return,
+    };
+    let n = if *div >= 2.0 { (*div).round().min(8.0) as usize } else { 1 };
+    for band in 0..n {
+        // one segment of the gradient, cut along its own direction
+        let (p0, p1) = (band as f32 / n as f32, (band + 1) as f32 / n as f32);
+        let r = if *across {
+            Rect::from_min_max(pos2(clip.left() + p0 * clip.width(), clip.top()), pos2(clip.left() + p1 * clip.width(), clip.bottom()))
+        } else {
+            Rect::from_min_max(pos2(clip.left(), clip.top() + p0 * clip.height()), pos2(clip.right(), clip.top() + p1 * clip.height()))
+        };
+        if c1 == c2 {
+            painter.rect_filled(r, 0, c1);
+            continue;
+        }
+        let mut mesh = egui::Mesh::default();
+        // first colour at the start of the segment, second at its end
+        if *across {
+            mesh.colored_vertex(r.left_top(), c1);
+            mesh.colored_vertex(r.right_top(), c2);
+            mesh.colored_vertex(r.right_bottom(), c2);
+            mesh.colored_vertex(r.left_bottom(), c1);
+        } else {
+            mesh.colored_vertex(r.left_top(), c1);
+            mesh.colored_vertex(r.right_top(), c1);
+            mesh.colored_vertex(r.right_bottom(), c2);
+            mesh.colored_vertex(r.left_bottom(), c2);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter.add(egui::Shape::mesh(mesh));
+    }
+}
+
+pub(super) fn draw_shape(painter: &egui::Painter, o: &crate::script::Out, k: usize, i0: usize, i1: usize, fr: &Frame, y: &dyn Fn(f64) -> f32, clip: Rect, bw: f32) {
     use crate::tdx::Shape;
     let p = painter.with_clip_rect(clip);
     let x = |i: usize| fr.x(i as f32);
@@ -415,122 +476,123 @@ pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: u
     let at = |v: &[f64], i: usize| v.get(i).copied().filter(|v| v.is_finite());
     // a condition counts only when it is a real, non-zero value: DRAWNULL leaves a gap, not a mark
     let truthy = |c: &[f64], i: usize| c.get(i).copied().is_some_and(|v| v.is_finite() && v != 0.0);
-    for (k, s) in o.shapes.iter().enumerate() {
-        match s {
-            Shape::Stick { cond, p1, p2, width, empty, color } => {
-                let w = if *width <= 0.0 { 1.0 } else { (bw * (width / 4.0).clamp(0.0, 1.0) as f32).max(1.0) };
-                let c = col(color, k);
-                for i in i0..=i1 {
-                    if !truthy(cond, i) { continue; }
-                    let (Some(a), Some(b)) = (at(p1, i), at(p2, i)) else { continue };
-                    let (ya, yb) = (y(a), y(b));
-                    let r = Rect::from_min_max(pos2(x(i) - w / 2.0, ya.min(yb)), pos2(x(i) + w / 2.0, ya.max(yb)));
-                    if *empty { p.rect_stroke(r, 0, Stroke::new(1.0, c), egui::StrokeKind::Inside); } else { p.rect_filled(r, 0, c); }
+    let s = &o.shapes[k].shape;
+    match s {
+        Shape::Stick { cond, p1, p2, width, empty, color } => {
+            let w = if *width <= 0.0 { 1.0 } else { (bw * (width / 4.0).clamp(0.0, 1.0) as f32).max(1.0) };
+            let c = col(color, k);
+            for i in i0..=i1 {
+                if !truthy(cond, i) { continue; }
+                let (Some(a), Some(b)) = (at(p1, i), at(p2, i)) else { continue };
+                let (ya, yb) = (y(a), y(b));
+                let r = Rect::from_min_max(pos2(x(i) - w / 2.0, ya.min(yb)), pos2(x(i) + w / 2.0, ya.max(yb)));
+                if *empty { p.rect_stroke(r, 0, Stroke::new(1.0, c), egui::StrokeKind::Inside); } else { p.rect_filled(r, 0, c); }
+            }
+        }
+        Shape::Band { cond, a, b, color, color2 } => {
+            let fill = |c: Color32| c.gamma_multiply(0.16);
+            // DRAWBAND paints each side in its own colour and a DRAWNULL side stays clear;
+            // FILLRGN has one colour either way (the palette's when it names none)
+            let (c1, c2) = match color2 {
+                Some(c2) => (color.as_deref().and_then(script_color).map(fill), c2.as_deref().and_then(script_color).map(fill)),
+                None => { let c = fill(col(color, k)); (Some(c), Some(c)) }
+            };
+            for i in i0..i1 {
+                let on = |j: usize| cond.as_ref().is_none_or(|c| truthy(c, j));
+                if !on(i) || !on(i + 1) { continue; }
+                let (Some(a0), Some(a1), Some(b0), Some(b1)) = (at(a, i), at(a, i + 1), at(b, i), at(b, i + 1)) else { continue };
+                let c = if a0 >= b0 { c1 } else { c2 };
+                let Some(c) = c else { continue };
+                p.add(egui::Shape::convex_polygon(vec![pos2(x(i), y(a0)), pos2(x(i + 1), y(a1)), pos2(x(i + 1), y(b1)), pos2(x(i), y(b0))], c, Stroke::NONE));
+            }
+        }
+        Shape::Text { cond, at: a, text, color } => {
+            let c = col(color, k);
+            for i in i0..=i1 {
+                if !truthy(cond, i) { continue; }
+                if let Some(v) = at(a, i) { p.text(pos2(x(i), y(v) - 3.0), Align2::CENTER_BOTTOM, text, prop(10.0), c); }
+            }
+        }
+        Shape::Number { cond, at: a, vals, color } => {
+            let c = col(color, k);
+            for i in i0..=i1 {
+                if !truthy(cond, i) { continue; }
+                if let (Some(v), Some(n)) = (at(a, i), at(vals, i)) { p.text(pos2(x(i), y(v) - 3.0), Align2::CENTER_BOTTOM, crate::tdx::fmt_num(n), prop(10.0), c); }
+            }
+        }
+        Shape::Icon { cond, at: a, icon, color } => {
+            let c = col(color, k);
+            let glyph = match icon { 1 => "▲", 2 => "▼", 3 => "●", _ => "◆" };
+            for i in i0..=i1 {
+                if !truthy(cond, i) { continue; }
+                if let Some(v) = at(a, i) { p.text(pos2(x(i), y(v)), Align2::CENTER_CENTER, glyph, prop(10.0), c); }
+            }
+        }
+        Shape::Segment { c1, p1, c2, p2, expand, color } => {
+            let c = col(color, k);
+            let mut start: Option<(usize, f64)> = None;
+            for i in 0..=i1 {
+                if truthy(c1, i) {
+                    if let Some(v) = at(p1, i) { start = Some((i, v)); }
                 }
-            }
-            Shape::Band { cond, a, b, color, color2 } => {
-                let fill = |c: Color32| c.gamma_multiply(0.16);
-                // DRAWBAND paints each side in its own colour and a DRAWNULL side stays clear;
-                // FILLRGN has one colour either way (the palette's when it names none)
-                let (c1, c2) = match color2 {
-                    Some(c2) => (color.as_deref().and_then(script_color).map(fill), c2.as_deref().and_then(script_color).map(fill)),
-                    None => { let c = fill(col(color, k)); (Some(c), Some(c)) }
-                };
-                for i in i0..i1 {
-                    let on = |j: usize| cond.as_ref().is_none_or(|c| truthy(c, j));
-                    if !on(i) || !on(i + 1) { continue; }
-                    let (Some(a0), Some(a1), Some(b0), Some(b1)) = (at(a, i), at(a, i + 1), at(b, i), at(b, i + 1)) else { continue };
-                    let c = if a0 >= b0 { c1 } else { c2 };
-                    let Some(c) = c else { continue };
-                    p.add(egui::Shape::convex_polygon(vec![pos2(x(i), y(a0)), pos2(x(i + 1), y(a1)), pos2(x(i + 1), y(b1)), pos2(x(i), y(b0))], c, Stroke::NONE));
+                if !truthy(c2, i) { continue; }
+                let (Some((s, a)), Some(b)) = (start, at(p2, i)) else { continue };
+                let (xa, ya, xb, yb) = (x(s), y(a), x(i), y(b));
+                let (mut x2, mut y2) = (xb, yb);
+                if *expand && i > s && (xb - xa).abs() > 0.5 {
+                    let e = ((clip.right() - xb) / (xb - xa)).max(0.0);
+                    x2 += (xb - xa) * e; y2 += (yb - ya) * e;
                 }
+                p.line_segment([pos2(xa, ya), pos2(x2, y2)], Stroke::new(1.0, c));
+                start = None;
             }
-            Shape::Text { cond, at: a, text, color } => {
+        }
+        Shape::Polyline { cond, at: a, color } => {
+            let c = col(color, k);
+            let pts: Vec<Pos2> = (0..=i1).filter(|i| truthy(cond, *i))
+                .filter_map(|i| at(a, i).map(|v| pos2(x(i), y(v)))).collect();
+            if pts.len() > 1 { p.add(egui::Shape::line(pts, Stroke::new(1.0, c))); }
+        }
+        Shape::Slope { cond, price, slope, len, direct, color, width } => {
+            let c = col(color, k);
+            let sw = (*width as f32).max(1.0);
+            for i in i0..=i1 {
+                if !truthy(cond, i) { continue; }
+                let (Some(pv), Some(sl), Some(ln), Some(dr)) = (at(price, i), at(slope, i), at(len, i), at(direct, i)) else { continue };
+                let l = ln.round() as i64;
+                if l <= 0 { continue; }
+                let direct = dr as i32;
+                // vertical lines are pixel-height special cases; skip them here
+                if sl.abs() >= 9999.5 { continue; }
+                let left = direct == 1 || direct == 2;
+                let right = direct == 0 || direct == 2;
+                let mut start = i as i64;
+                let mut end = i as i64;
+                if left { start -= l; }
+                if right { end += l; }
+                let lo_idx = start.max(i0 as i64).max(0);
+                let hi_idx = end.min(i1 as i64);
+                if hi_idx <= lo_idx { continue; }
+                let price_at = |j: i64| pv + sl * (j - i as i64) as f64;
+                let (ya, yb) = (y(price_at(lo_idx)), y(price_at(hi_idx)));
+                p.line_segment([pos2(x(lo_idx as usize), ya), pos2(x(hi_idx as usize), yb)], Stroke::new(sw, c));
+            }
+        }
+        // painted up front by `paint_backdrop`, never in statement order (a background must stay a background)
+        Shape::Backdrop { .. } => {}
+        Shape::FixedText { cond, x: fx, y: fy, align, text, color } => {
+            if cond.iter().any(|v| *v != 0.0) {
                 let c = col(color, k);
-                for i in i0..=i1 {
-                    if !truthy(cond, i) { continue; }
-                    if let Some(v) = at(a, i) { p.text(pos2(x(i), y(v) - 3.0), Align2::CENTER_BOTTOM, text, prop(10.0), c); }
-                }
+                let pos = pos2(clip.left() + *fx as f32 * clip.width(), clip.top() + *fy as f32 * clip.height());
+                p.text(pos, if *align == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, text, prop(10.0), c);
             }
-            Shape::Number { cond, at: a, vals, color } => {
-                let c = col(color, k);
-                for i in i0..=i1 {
-                    if !truthy(cond, i) { continue; }
-                    if let (Some(v), Some(n)) = (at(a, i), at(vals, i)) { p.text(pos2(x(i), y(v) - 3.0), Align2::CENTER_BOTTOM, crate::tdx::fmt_num(n), prop(10.0), c); }
-                }
-            }
-            Shape::Icon { cond, at: a, icon, color } => {
-                let c = col(color, k);
-                let glyph = match icon { 1 => "▲", 2 => "▼", 3 => "●", _ => "◆" };
-                for i in i0..=i1 {
-                    if !truthy(cond, i) { continue; }
-                    if let Some(v) = at(a, i) { p.text(pos2(x(i), y(v)), Align2::CENTER_CENTER, glyph, prop(10.0), c); }
-                }
-            }
-            Shape::Segment { c1, p1, c2, p2, expand, color } => {
-                let c = col(color, k);
-                let mut start: Option<(usize, f64)> = None;
-                for i in 0..=i1 {
-                    if truthy(c1, i) {
-                        if let Some(v) = at(p1, i) { start = Some((i, v)); }
-                    }
-                    if !truthy(c2, i) { continue; }
-                    let (Some((s, a)), Some(b)) = (start, at(p2, i)) else { continue };
-                    let (xa, ya, xb, yb) = (x(s), y(a), x(i), y(b));
-                    let (mut x2, mut y2) = (xb, yb);
-                    if *expand && i > s && (xb - xa).abs() > 0.5 {
-                        let e = ((clip.right() - xb) / (xb - xa)).max(0.0);
-                        x2 += (xb - xa) * e; y2 += (yb - ya) * e;
-                    }
-                    p.line_segment([pos2(xa, ya), pos2(x2, y2)], Stroke::new(1.0, c));
-                    start = None;
-                }
-            }
-            Shape::Polyline { cond, at: a, color } => {
-                let c = col(color, k);
-                let pts: Vec<Pos2> = (0..=i1).filter(|i| truthy(cond, *i))
-                    .filter_map(|i| at(a, i).map(|v| pos2(x(i), y(v)))).collect();
-                if pts.len() > 1 { p.add(egui::Shape::line(pts, Stroke::new(1.0, c))); }
-            }
-            Shape::Slope { cond, price, slope, len, direct, color, width } => {
-                let c = col(color, k);
-                let sw = (*width as f32).max(1.0);
-                for i in i0..=i1 {
-                    if !truthy(cond, i) { continue; }
-                    let (Some(pv), Some(sl), Some(ln), Some(dr)) = (at(price, i), at(slope, i), at(len, i), at(direct, i)) else { continue };
-                    let l = ln.round() as i64;
-                    if l <= 0 { continue; }
-                    let direct = dr as i32;
-                    // vertical lines are pixel-height special cases; skip them here
-                    if sl.abs() >= 9999.5 { continue; }
-                    let left = direct == 1 || direct == 2;
-                    let right = direct == 0 || direct == 2;
-                    let mut start = i as i64;
-                    let mut end = i as i64;
-                    if left { start -= l; }
-                    if right { end += l; }
-                    let lo_idx = start.max(i0 as i64).max(0);
-                    let hi_idx = end.min(i1 as i64);
-                    if hi_idx <= lo_idx { continue; }
-                    let price_at = |j: i64| pv + sl * (j - i as i64) as f64;
-                    let (ya, yb) = (y(price_at(lo_idx)), y(price_at(hi_idx)));
-                    p.line_segment([pos2(x(lo_idx as usize), ya), pos2(x(hi_idx as usize), yb)], Stroke::new(sw, c));
-                }
-            }
-            Shape::FixedText { cond, x: fx, y: fy, align, text, color } => {
-                if cond.iter().any(|v| *v != 0.0) {
+        }
+        Shape::FixedNumber { cond, x: fx, y: fy, align, vals, color } => {
+            if cond.iter().any(|v| *v != 0.0) {
+                if let Some(v) = vals.iter().rev().find(|v| v.is_finite()) {
                     let c = col(color, k);
                     let pos = pos2(clip.left() + *fx as f32 * clip.width(), clip.top() + *fy as f32 * clip.height());
-                    p.text(pos, if *align == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, text, prop(10.0), c);
-                }
-            }
-            Shape::FixedNumber { cond, x: fx, y: fy, align, vals, color } => {
-                if cond.iter().any(|v| *v != 0.0) {
-                    if let Some(v) = vals.iter().rev().find(|v| v.is_finite()) {
-                        let c = col(color, k);
-                        let pos = pos2(clip.left() + *fx as f32 * clip.width(), clip.top() + *fy as f32 * clip.height());
-                        p.text(pos, if *align == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, crate::tdx::fmt_num(*v), prop(10.0), c);
-                    }
+                    p.text(pos, if *align == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, crate::tdx::fmt_num(*v), prop(10.0), c);
                 }
             }
         }

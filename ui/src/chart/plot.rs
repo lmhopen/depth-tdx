@@ -151,7 +151,13 @@ impl Chart {
             // a script also chosen as the main indicator or a temporary overlay draws there, once
             if o.err.is_some() || self.main_out.as_ref().is_some_and(|m| m.name == o.name)
                 || self.overlay_out.iter().any(|m| m.name == o.name) { continue; }
+            // Tongdaxin paints in statement order, so a drawing goes in where the formula wrote it
+            let mut next = 0;
+            let mut flush = |upto: usize| {
+                while next < o.shapes.len() && o.shapes[next].order < upto { pane::draw_shape(painter, o, next, i0, i1, fr, &y, main_plot, self.bar_w); next += 1; }
+            };
             for (k, pl) in o.plots.iter().enumerate() {
+                flush(pl.order);
                 let col = pl.color.as_deref().and_then(pane::script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
                 // NODRAW: no line, but its legend entry below still shows
                 if !pl.nodraw {
@@ -175,7 +181,7 @@ impl Chart {
                     legend3.push((if pl.title.is_empty() { o.name.clone() } else { pl.title.clone() }, fmt_big(v), col));
                 }
             }
-            pane::draw_shapes(painter, o, i0, i1, fr, &y, main_plot, self.bar_w);
+            flush(usize::MAX);
         }
     }
 

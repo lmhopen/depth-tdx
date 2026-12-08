@@ -476,7 +476,15 @@ fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Colo
     // a formula in its own units (a 0-100 price percentile) is laid on the closes it was computed
     // from; one already in prices (MA, BOLL) draws as it is
     let fit = close_fit(o, bars);
+    // Tongdaxin paints in statement order, so each drawing goes in where the formula wrote it: a
+    // STICKLINE written above a line stays behind that line
+    let mut next = 0;
+    let mut flush = |upto: usize| {
+        if !o.overlay { return; }
+        while next < o.shapes.len() && o.shapes[next].order < upto { pane::draw_shape(painter, o, next, i0, i1, fr, &y, main_plot, bar_w); next += 1; }
+    };
     for (k, pl) in o.plots.iter().enumerate() {
+        flush(pl.order);
         let col = pl.color.as_deref().and_then(pane::script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
         let py = |v: f64| y(match fit { Some((a, b)) => a * v + b, None => v });
         let clip = painter.with_clip_rect(main_plot);
@@ -502,7 +510,7 @@ fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Colo
         }
     }
     // drawings belong to the price axis; a fitted sub-pane formula has no price coordinates
-    if o.overlay { pane::draw_shapes(painter, o, i0, i1, fr, &y, main_plot, bar_w); }
+    flush(usize::MAX);
 }
 
 #[cfg(test)]
@@ -513,7 +521,7 @@ mod tests {
     fn a_percentile_formula_lands_on_the_close_prices() {
         // closes 100..=200; the formula plots the percentile of each close plus the 0/100 guide lines
         let bars: Vec<Bar> = (0..=100).map(|i| Bar { c: 100.0 + i as f64, ..Default::default() }).collect();
-        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, nodraw: false, vals: vec![v; 101] };
+        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, nodraw: false, vals: vec![v; 101], order: 0 };
         let pct = |c: f64| (c - 100.0) / 100.0 * 100.0;
         let o = crate::script::Out {
             name: "pct".into(),
@@ -536,7 +544,7 @@ mod tests {
             let w = &bars[i.saturating_sub(4)..=i];
             w.iter().map(|b| b.c).sum::<f64>() / w.len() as f64
         }).collect();
-        let plot = crate::script::Plot { title: "MA5".into(), color: None, hist: false, nodraw: false, vals: ma };
+        let plot = crate::script::Plot { title: "MA5".into(), color: None, hist: false, nodraw: false, vals: ma, order: 0 };
         let o = crate::script::Out { name: "MA".into(), plots: vec![plot], shapes: vec![], overlay: true, err: None };
         assert_eq!(close_fit(&o, &bars), None);
     }

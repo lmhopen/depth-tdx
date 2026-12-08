@@ -699,7 +699,10 @@ impl Chart {
 
         let mut w = std::mem::take(&mut self.view);
         (w.view.bar_w, w.scale, w.inset_top, w.axis_w, w.time_h) = (self.bar_w, self.scale, inset, AXIS_W, TIME_H);
-        w.panes = (0..panes.len() as u32).map(|i| (i, self.pane_h.get(i as usize).copied().filter(|h| h.is_finite()).unwrap_or(SUB_H).max(MIN_PANE))).collect();
+        // the saved heights can add up to more than the plot has (a template with more sub-panes than the
+        // heights were dragged for): they shrink together so the price plot keeps its 120 points
+        let have = (ui.available_height() - TIME_H - inset - 120.0).max(MIN_PANE);
+        w.panes = self.fit_panes(panes.len(), have);
         w.max_bar_w = if self.fp { 160.0 } else { 60.0 };
         // the app's own last price (countdown, bid / ask, mark), crosshair (magnet, "+"), footprint and dotted grid
         (w.last_price, w.crosshair, w.candles, w.grid) = (false, false, !fp_on, false);
@@ -738,6 +741,22 @@ impl Chart {
         if let Some((plot, fr, hover_t)) = replay_at { self.replay_ui(ui, &r.response, plot, &fr, hover_t, next_t, now); }
         // 副图指标: the sub-pane's right-click menu (opened by `Ov::pane` above)
         self.pane_menu_ui(ui, &r.response);
+    }
+
+    /// The sub-panes' heights for a chart of `n` panes: what was dragged and saved, shrunk together when
+    /// they add up to more than `have` points, so the price plot above always keeps its 120 points (the
+    /// widget draws nothing at all when the panes overflow the chart).
+    fn fit_panes(&self, n: usize, have: f32) -> Vec<(u32, f32)> {
+        let mut hs: Vec<f32> = (0..n).map(|i| self.pane_h.get(i).copied().filter(|h| h.is_finite()).unwrap_or(SUB_H).max(MIN_PANE)).collect();
+        if hs.iter().sum::<f32>() > have {
+            let mut left = have;
+            for (k, h) in hs.iter_mut().enumerate() {
+                // each pane takes at most what is left once the rest keep their shortest height
+                *h = h.min((left - MIN_PANE * (n - k - 1) as f32).max(MIN_PANE));
+                left -= *h;
+            }
+        }
+        hs.into_iter().enumerate().map(|(i, h)| (i as u32, h)).collect()
     }
 
     /// The bars to chart: the live 1m series resampled to the interval, stitched to native-interval
@@ -959,6 +978,26 @@ mod tests {
     }
 
     #[test]
+    fn saved_pane_heights_shrink_to_keep_the_price_plot() {
+        // a template with two sub-panes sharing heights dragged for a taller layout: 492 + 299 overflows
+        let ch = Chart { pane_h: vec![492.0, 299.0, 174.0], ..Default::default() };
+        let panes = ch.fit_panes(2, 700.0);
+        let sum: f32 = panes.iter().map(|p| p.1).sum();
+        assert!(sum <= 700.0 + 0.01, "{panes:?}");
+        assert!(panes.iter().all(|p| p.1 >= MIN_PANE), "{panes:?}");
+        assert!((panes[0].1 - 492.0).abs() < 0.01, "{panes:?}");
+        // heights that fit are left alone, and a pane saved without one takes the default
+        assert_eq!(ch.fit_panes(1, 700.0), vec![(0, 492.0)]);
+        assert_eq!(ch.fit_panes(4, 1100.0), vec![(0, 492.0), (1, 299.0), (2, 174.0), (3, SUB_H)]);
+        // a chart whose panes overflow is drawn, not left blank (the widget bails out when they leave the
+        // price plot no height): every pane keeps its shortest height and still gets a row
+        let (a, ctx) = (agg(), egui::Context::default());
+        let mut ch = Chart { heat: false, pane_h: vec![900.0; 3], ..Default::default() };
+        frames(&ctx, &mut ch, &a, vec![vec![], vec![]]);
+        assert!(!ch.pane_tops.is_empty(), "the chart drew nothing: {:?}", ch.pane_tops);
+    }
+
+    #[test]
     fn vertical_drag_moves_the_price_graph() {
         let (a, ctx) = (agg(), egui::Context::default());
         let mut ch = Chart { heat: false, ..Default::default() };
@@ -1081,6 +1120,42 @@ mod tests {
         ch.replay = Some(Replay::new(None, 0.0));
         frames(&ctx, &mut ch, &a, vec![vec![mv(x, 130.0)], vec![btn(x, 130.0, true)], vec![btn(x, 130.0, false)], vec![]]);
         assert!(ch.replay.is_some_and(|r| r.at.is_some()), "the click picked the replay bar");
+    }
+
+    #[test]
+    fn a_formula_background_paints_a_gradient_behind_the_pane() {
+        let (a, ctx) = (agg(), egui::Context::default());
+        let bars: Vec<Bar> = a.series[&(None, Market::Spot)].bars.iter().cloned().collect();
+        // DRAWGBK / DRAWGBK_DIV: two colours, top to bottom, `DIV` bands down the pane
+        let out = |src: &str| crate::tdx::Tdx::parse(src, "x").unwrap().run(&bars);
+        let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 100.0));
+        let paint = |o: &crate::script::Out| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| pane::paint_backdrop(ui.painter(), o, 0, bars.len() - 1, rect));
+            out.textures_delta.clear();   // no renderer here
+            out.shapes.into_iter().filter_map(|c| match c.shape { egui::Shape::Mesh(m) => Some(m), _ => None }).collect::<Vec<_>>()
+        };
+        // the same colour twice is one flat fill, not a gradient
+        let o = out("DRAWGBK(O>0,RGB(33,47,58),RGB(33,47,58),0);");
+        assert!(paint(&o).is_empty(), "a flat colour is not a mesh");
+        // a real gradient, left to right by default: a red left edge to a blue right edge
+        let meshes = paint(&out("DRAWGBK(O>0,RGB(255,0,0),RGB(0,0,255),0);"));
+        assert_eq!(meshes.len(), 1);
+        let m = &meshes[0];
+        assert_eq!(m.vertices.len(), 4);
+        let edge = |x: f32| m.vertices.iter().filter(|v| v.pos.x == x).map(|v| v.color).collect::<Vec<_>>();
+        assert_eq!(edge(rect.left()), vec![Color32::from_rgb(255, 0, 0); 2], "the first colour starts the gradient");
+        assert_eq!(edge(rect.right()), vec![Color32::from_rgb(0, 0, 255); 2]);
+        assert_eq!(m.indices.len(), 6);
+        // argument 4 = 1 runs it downwards instead
+        let down = paint(&out("DRAWGBK(O>0,RGB(255,0,0),RGB(0,0,255),1);"));
+        let top: Vec<_> = down[0].vertices.iter().filter(|v| v.pos.y == rect.top()).map(|v| v.color).collect();
+        assert_eq!(top, vec![Color32::from_rgb(255, 0, 0); 2]);
+        // DRAWGBK_DIV splits the gradient into as many segments
+        assert_eq!(paint(&out("DRAWGBK_DIV(O>0,RGB(255,0,0),RGB(0,0,255),0,3);")).len(), 3);
+        // the condition is read at the newest bar: off there, nothing goes behind the chart, even when it held
+        // for most of the visible bars (a background is a state, not a per-bar mark)
+        assert!(paint(&out("DRAWGBK(C<0,RGB(255,0,0),RGB(0,0,255),0);")).is_empty());
+        assert!(paint(&out("DRAWGBK(CURRBARSCOUNT>5,RGB(255,0,0),RGB(0,0,255),0);")).is_empty());
     }
 
     #[test]
