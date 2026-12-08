@@ -62,8 +62,9 @@ fn indicator_list() -> Vec<(String, String)> {
 }
 
 /// The chart's intervals (chart.rs TFS).
-const TFS: [(&str, i64); 12] = [("1m", 1), ("5m", 5), ("15m", 15), ("1h", 60), ("4h", 240), ("1d", 1440),
-    ("3m", 3), ("30m", 30), ("2h", 120), ("6h", 360), ("12h", 720), ("1w", 10080)];
+const TFS: [(&str, i64); 15] = [("1m", 1), ("5m", 5), ("15m", 15), ("30m", 30), ("1h", 60), ("2h", 120),
+    ("4h", 240), ("6h", 360), ("12h", 720), ("1d", 1440), ("1w", 10080), ("1mo", 43200), ("3mo", 129600),
+    ("6mo", 259200), ("1y", 525600)];
 
 /// Every word besides coins, in the order an exact match wins: interval, market, venue, page.
 fn keywords() -> Vec<(String, Cmd)> {
@@ -278,7 +279,8 @@ mod tests {
         assert_eq!(parse("demo", &t, 0), Ok(vec![Cmd::Settings(2)]));
         assert_eq!(parse("eth nope", &t, 0), Err("nope".into()));
         assert_eq!(parse("  ", &t, 0), Ok(vec![]));
-        assert_eq!(parse("3m 1w", &t, 0), Ok(vec![Cmd::Tf(3), Cmd::Tf(10080)]));
+        assert_eq!(parse("30m 1mo", &t, 0), Ok(vec![Cmd::Tf(30), Cmd::Tf(43200)]));
+        assert_eq!(parse("1y", &t, 0), Ok(vec![Cmd::Tf(525600)]));
         assert_eq!(parse("mexc", &t, 0), Err("mexc".into()));
     }
 

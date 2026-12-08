@@ -38,10 +38,11 @@ pub(crate) const TIME_H: f32 = 20.0;
 const SUB_H: f32 = 70.0;
 /// The shortest a sub-pane may be made by dragging its divider (its legend row still fits).
 const MIN_PANE: f32 = 28.0;
-/// Every chart interval (minutes); the first six sit in the toolbar, the rest in its menu.
-const TFS: [(i64, &str); 12] = [(1, "1m"), (5, "5m"), (15, "15m"), (60, "1H"), (240, "4H"), (1440, "1D"),
-    (3, "3m"), (30, "30m"), (120, "2H"), (360, "6H"), (720, "12H"), (10080, "1W")];
-const TF_QUICK: usize = 6;
+/// Every chart interval (minutes), shortest first; the last two sit in the toolbar's menu.
+const TFS: [(i64, &str); 15] = [(1, "1m"), (5, "5m"), (15, "15m"), (30, "30m"), (60, "1H"), (120, "2H"),
+    (240, "4H"), (360, "6H"), (720, "12H"), (1440, "1D"), (10080, "1W"), (43200, "1MO"), (129600, "3MO"),
+    (259200, "6MO"), (525600, "1Y")];
+const TF_QUICK: usize = 13;
 
 /// The venue-native history interval an interval is built from (venues serve 1/5/15/60/240m;
 /// everything else is resampled from the largest of those that divides it).
@@ -923,6 +924,14 @@ mod tests {
     }
     fn mv(x: f32, y: f32) -> egui::Event { egui::Event::PointerMoved(pos2(x, y)) }
     fn btn(x: f32, y: f32, down: bool) -> egui::Event { egui::Event::PointerButton { pos: pos2(x, y), button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() } }
+
+    #[test]
+    fn the_interval_pills_go_short_to_long() {
+        let mins: Vec<i64> = TFS.iter().map(|t| t.0).collect();
+        assert!(mins.windows(2).all(|w| w[0] < w[1]), "{mins:?}");
+        assert!(!mins.contains(&3), "3m was dropped");
+        assert_eq!(TFS[TF_QUICK].1, "6MO", "only half-year and year fold into the menu");
+    }
 
     #[test]
     fn the_full_time_label_carries_the_year() {
