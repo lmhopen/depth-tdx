@@ -124,7 +124,10 @@ impl Chart {
             painter.text(lab.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, fmt_big(v), mono_m(11.0), Color32::WHITE);
         }
         let g = painter.layout_no_wrap(fmt_time_full(bars[hi_idx].t), mono_m(11.5), Color32::WHITE);
-        let tl = Rect::from_center_size(pos2(x, ty), vec2(g.size().x + 16.0, TIME_H - 2.0));
+        // a long label (year and minute) still has to sit inside the chart at the first and last bar
+        let half = (g.size().x + 16.0) / 2.0;
+        let cx = x.clamp(rect.left() + half, rect.right() - half);
+        let tl = Rect::from_center_size(pos2(cx, ty), vec2(g.size().x + 16.0, TIME_H - 2.0));
         painter.rect_filled(tl, 2, cross_bg());
         painter.galley(tl.center() - g.size() / 2.0, g, Color32::WHITE);
     }

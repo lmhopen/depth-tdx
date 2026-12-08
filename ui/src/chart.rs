@@ -925,6 +925,15 @@ mod tests {
     fn btn(x: f32, y: f32, down: bool) -> egui::Event { egui::Event::PointerButton { pos: pos2(x, y), button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() } }
 
     #[test]
+    fn the_full_time_label_carries_the_year() {
+        // 1_794_182_400_000 is 2026-11-09T00:00Z: the crosshair label must name the year
+        let s = fmt::fmt_time_full(1_794_182_400_000);
+        assert!(s.starts_with("2026/"), "{s}");
+        assert_eq!(s.split(' ').count(), 2, "{s}");
+        assert!(fmt::fmt_time(1_794_182_400_000, true).ends_with("11/8") || fmt::fmt_time(1_794_182_400_000, true).ends_with("11/9"), "the axis label stays month and day");
+    }
+
+    #[test]
     fn the_widget_pans_asks_for_older_bars_and_resets() {
         let (a, ctx) = (agg(), egui::Context::default());
         let mut ch = Chart { heat: false, ..Default::default() };
