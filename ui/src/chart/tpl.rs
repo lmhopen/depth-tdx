@@ -17,7 +17,8 @@ pub(crate) struct Template {
 
 /// A command picked in the manager, applied after its window closes.
 enum Act {
-    Apply(usize),
+    /// 双击: the windows on screen replace the template's layout
+    Replace(usize),
     Rename(usize),
     Delete(usize),
     Up(usize),
@@ -56,8 +57,9 @@ impl Chart {
                 self.tpl_win = true;
             }
             if kit::button(ui, t("tpl.save_as"), kit::Look::Secondary, kit::H_SM, Some(56.0), true).clicked() {
+                // 另存为 goes straight to the manager: its bottom row takes the name and saves
                 self.tpl_name.clear();
-                self.tpl_save = true;
+                self.tpl_win = true;
             }
             egui::ScrollArea::horizontal().id_salt("tpl-bar").show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -89,10 +91,11 @@ impl Chart {
 
     /// 指标模板: open the manager / the save-as dialog (also the screenshot hooks).
     pub(crate) fn show_tpl_manager(&mut self) { self.tpl_win = true; }
-    pub(crate) fn show_tpl_save(&mut self, name: &str) { self.tpl_name = name.to_string(); self.tpl_save = true; }
+    pub(crate) fn show_tpl_save(&mut self, name: &str) { self.tpl_name = name.to_string(); self.tpl_win = true; }
 
     /// 另存为: records the windows on screen. A name already used replaces that template.
-    pub(crate) fn save_template(&mut self) {        let name = self.tpl_name.trim().to_string();
+    pub(crate) fn save_template(&mut self) {
+        let name = self.tpl_name.trim().to_string();
         if name.is_empty() { return; }
         let order = if self.pane_order.is_empty() {
             self.pane_list.iter().map(|p| self.pane_key(*p)).collect()
@@ -109,28 +112,8 @@ impl Chart {
         }
     }
 
-    /// The 模板管理 and 另存为 windows.
+    /// The 模板管理 and 改名 windows.
     pub(crate) fn tpl_dialogs(&mut self, ctx: &egui::Context) {
-        if self.tpl_save {
-            let mut open = true;
-            let mut close = false;
-            let mut save = false;
-            egui::Window::new(t("tpl.saveas.title")).id(egui::Id::new("tpl-save")).open(&mut open)
-                .resizable(false).collapsible(false).default_width(360.0).show(ctx, |ui| {
-                    ui.label(RichText::new(t("tpl.name")).font(prop(12.0)).color(mu()));
-                    ui.add(egui::TextEdit::singleline(&mut self.tpl_name).desired_width(f32::INFINITY));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        let ok = !self.tpl_name.trim().is_empty();
-                        if kit::button(ui, t("tpl.save"), kit::Look::Fill(accent()), kit::H_SM, Some(80.0), ok).clicked() { save = true; }
-                        if kit::button(ui, t("tpl.cancel"), kit::Look::Secondary, kit::H_SM, Some(80.0), true).clicked() { close = true; }
-                    });
-                });
-            if close { open = false; }
-            if save { self.save_template(); self.tpl_save = false; }
-            if !open { self.tpl_save = false; }
-        }
-
         if let Some(i) = self.tpl_rename {
             let mut open = true;
             let mut close = false;
@@ -157,6 +140,7 @@ impl Chart {
         if !self.tpl_win { return; }
         let mut open = true;
         let mut close = false;
+        let mut save = false;
         let mut act: Option<Act> = None;
         let mut sel = self.tpl_sel;
         egui::Window::new(t("tpl.manager.title")).id(egui::Id::new("tpl-manager")).open(&mut open)
@@ -173,8 +157,12 @@ impl Chart {
                         for (i, tp) in self.templates.iter().enumerate() {
                             let r = ui.selectable_label(sel == Some(i), format!("{}", i + 1));
                             if r.clicked() { sel = Some(i); }
-                            if r.double_clicked() { act = Some(Act::Apply(i)); }
-                            ui.label(RichText::new(&tp.name).font(prop(12.0)).color(fg()));
+                            if r.double_clicked() { act = Some(Act::Replace(i)); }
+                            // the name row is clickable too: 改名 needs no aiming at the number, and a
+                            // double-click overwrites this template with the windows on screen now
+                            let n = ui.selectable_label(sel == Some(i), RichText::new(&tp.name).font(prop(12.0)).color(fg()));
+                            if n.clicked() { sel = Some(i); }
+                            if n.double_clicked() { act = Some(Act::Replace(i)); }
                             ui.label(RichText::new(tp.content()).font(prop(11.5)).color(dim()));
                             ui.end_row();
                         }
@@ -189,13 +177,25 @@ impl Chart {
                     if kit::button(ui, t("tpl.rename"), kit::Look::Secondary, kit::H_SM, Some(60.0), has).clicked() { act = Some(Act::Rename(i)); }
                     if kit::button(ui, t("tpl.delete"), kit::Look::Danger, kit::H_SM, Some(60.0), has).clicked() { act = Some(Act::Delete(i)); }
                     if kit::button(ui, t("tpl.close"), kit::Look::Secondary, kit::H_SM, Some(60.0), true).clicked() { close = true; }
+                    ui.separator();
+                    // 另存为 lands here: name it and save the windows on screen as a template
+                    ui.add(egui::TextEdit::singleline(&mut self.tpl_name).hint_text(t("tpl.name")).desired_width(150.0));
+                    let ready = !self.tpl_name.trim().is_empty();
+                    if kit::button(ui, t("tpl.save"), kit::Look::Fill(accent()), kit::H_SM, Some(60.0), ready).clicked() { save = true; }
                 });
             });
         self.tpl_sel = sel;
         if close { open = false; }
+        if save { self.save_template(); self.tpl_name.clear(); }
         if let Some(a) = act {
             match a {
-                Act::Apply(i) => { self.apply_template(i); open = false; }
+                Act::Replace(i) => {
+                    if let Some(name) = self.templates.get(i).map(|tp| tp.name.clone()) {
+                        self.tpl_name = name;
+                        self.save_template();
+                        self.tpl_name.clear();
+                    }
+                }
                 Act::Rename(i) => {
                     self.tpl_name = self.templates.get(i).map(|tp| tp.name.clone()).unwrap_or_default();
                     self.tpl_rename = Some(i);
