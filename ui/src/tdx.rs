@@ -295,8 +295,18 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         }
         if ch.is_ascii_digit() || (ch == '.' && c.get(i + 1).is_some_and(|x| x.is_ascii_digit())) {
             let s = i;
-            while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.') { i += 1; }
+            while i < c.len() && c[i].is_ascii_digit() { i += 1; }
+            if c.get(i) == Some(&'.') {
+                i += 1;
+                while i < c.len() && c[i].is_ascii_digit() { i += 1; }
+            }
             let text: String = c[s..i].iter().collect();
+            // copied formulas sometimes carry a second dot (STICKLINE(...,2.1.1,0)): keep the first
+            // number and swallow the rest, so the arguments after it keep their place
+            while c.get(i) == Some(&'.') {
+                i += 1;
+                while i < c.len() && c[i].is_ascii_digit() { i += 1; }
+            }
             let n = text.parse::<f64>().map_err(|_| format!("bad number {text} (line {line})"))?;
             out.push((Tok::Num(n), line));
             continue;
@@ -925,9 +935,16 @@ impl<'a> Ev<'a> {
             "SUMBARS" => { need(2)?; let (x, a) = (self.vec(arg(0)), self.num(arg(1))); self.series(sumbars(&x, a)) }
             "FORCAST" => { need(2)?; let x = self.vec(arg(0)); self.series(forcast(&x, self.num(arg(1)) as usize)) }
             "REFXV" => { need(2)?; let (x, k) = (self.vec(arg(0)), self.num(arg(1))); self.series(ref_(&x, k as i64)) }
+            // SAR(N,S,M): the parabolic trailing stop; S and M are percentages (2, 20) in a copied formula
+            "SAR" => {
+                need(3)?;
+                let (s, m) = (self.num(arg(1)), self.num(arg(2)));
+                let (h, l): (Vec<f64>, Vec<f64>) = (self.bars.iter().map(|b| b.h).collect(), self.bars.iter().map(|b| b.l).collect());
+                self.series(sar(&h, &l, s, m))
+            }
             // chips, fundamentals, level-2 and board names have no crypto meaning: a gap, not an error
             "WINNER" | "COST" | "L2_AMO" | "L2_VOL" | "FINVALUE" | "FINONE" | "SIGNALS_USER" | "EXTERNSTR"
-            | "VARCAT" | "VAR2STR" | "NAMELIKE" | "CODELIKE" | "DATETODAY" | "WEEK" | "ZIG" | "SAR"
+            | "VARCAT" | "VAR2STR" | "NAMELIKE" | "CODELIKE" | "DATETODAY" | "WEEK" | "ZIG"
             | "TROUGHBARS" | "PEAKBARS" | "TDXDLL1" | "TDXDLL2" | "TDXDLL3" | "TDXDLL4" | "TDXDLL5"
             | "TDXDLL6" | "TDXDLL7" | "TDXDLL8" | "TDXDLL9" | "TESTSKIP"
             // boards, indexes, periods, chips and fundamentals of the stock market
@@ -1427,6 +1444,48 @@ fn dma(x: &[f64], a: &[f64]) -> Vec<f64> {
         if !x[i].is_finite() || !a[i].is_finite() { continue; }
         y = if y.is_nan() { x[i] } else { a[i] * x[i] + (1.0 - a[i]) * y };
         o[i] = y;
+    }
+    o
+}
+
+/// SAR(N,S,M): the parabolic stop and reverse. S and M are the step and the ceiling of the
+/// acceleration factor, in percent (2, 20); N does not change a value the chart can see.
+fn sar(h: &[f64], l: &[f64], s: f64, m: f64) -> Vec<f64> {
+    let mut o = vec![f64::NAN; h.len()];
+    let step = (s / 100.0).max(0.0);
+    let cap = (m / 100.0).max(step);
+    let (mut up, mut af) = (true, step);
+    let (mut ep, mut cur) = (f64::NAN, f64::NAN);
+    for i in 0..h.len() {
+        if !h[i].is_finite() || !l[i].is_finite() { continue; }
+        if ep.is_nan() { ep = h[i]; cur = l[i]; o[i] = cur; continue; }
+        let prev = |k: usize| i.saturating_sub(k);
+        let mut next = cur + af * (ep - cur);
+        if up {
+            next = next.min(l[prev(1)]).min(l[prev(2)]);
+            if l[i] < next {
+                up = false;
+                next = ep;
+                ep = l[i];
+                af = step;
+            } else if h[i] > ep {
+                ep = h[i];
+                af = (af + step).min(cap);
+            }
+        } else {
+            next = next.max(h[prev(1)]).max(h[prev(2)]);
+            if h[i] > next {
+                up = true;
+                next = ep;
+                ep = h[i];
+                af = step;
+            } else if l[i] < ep {
+                ep = l[i];
+                af = (af + step).min(cap);
+            }
+        }
+        cur = next;
+        o[i] = cur;
     }
     o
 }
@@ -1968,11 +2027,49 @@ B:A,COLORRED;", 6);
     }
 
     #[test]
+    fn a_second_dot_in_a_number_does_not_stop_the_formula() {
+        // a copied formula writes STICKLINE(..., 2.1.1, 0): the width reads 2.1 and the stray .1 is
+        // swallowed, so the next argument stays the fifth one (0 = solid)
+        let o = run("A:MA(C,5);\nSTICKLINE(A>0,50,45,2.1.1,0),COLORCYAN;", 8);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots[0].vals.len(), 8);
+        assert!(matches!(&o.shapes[0], Shape::Stick { empty: false, .. }));
+    }
+
+    #[test]
     fn a_draw_null_band_side_stays_unpainted() {
         // DRAWBAND(A, red, B, DRAWNULL): only the A > B side is filled; the other side has no colour
         let o = run("DRAWBAND(C, RGB(100,0,0), REF(C,1), DRAWNULL);", 6);
         assert_eq!(o.err, None);
         assert!(matches!(&o.shapes[0], Shape::Band { color: Some(c), color2: Some(None), .. } if c == "#640000"));
+    }
+
+    #[test]
+    fn a_draw_null_condition_leaves_the_stick_line_empty() {
+        // 持币:(IF(C>105,C,DRAWNULL)); STICKLINE(持币,...): the gap bars carry no value and draw nothing
+        let o = run("A:(IF(C>105,C,DRAWNULL))*1;\nSTICKLINE(A,50,45,2,0),COLORCYAN;", 10);
+        assert_eq!(o.err, None);
+        let Shape::Stick { cond, .. } = &o.shapes[0] else { panic!("expected a stick line") };
+        assert!(cond[2].is_nan(), "a bar with no value is not drawn");
+        assert_eq!(cond[6], 106.0, "a bar with a value keeps it");
+    }
+
+    #[test]
+    fn sar_follows_the_trend_and_flips_on_a_break() {
+        // a steady climb keeps SAR under the bars; a crash under the trend flips it above them
+        let mut all: Vec<Bar> = (0..10).map(|i| {
+            let x = i as f64;
+            Bar { t: i as i64 * 60_000, o: 100.0 + x, h: 101.0 + x, l: 99.0 + x, c: 100.0 + x, vol: 2.0, ..Default::default() }
+        }).collect();
+        for i in 0..5 {
+            let p = 110.0 - i as f64 * 4.0;
+            all.push(Bar { t: (10 + i) as i64 * 60_000, o: p + 1.0, h: p + 1.0, l: p - 1.0, c: p, vol: 2.0, ..Default::default() });
+        }
+        let o = Tdx::parse("S:SAR(10,2,20);", "x").unwrap().run(&all);
+        assert_eq!(o.err, None);
+        let s = &o.plots[0].vals;
+        assert!(s[5] < all[5].l, "a rising trend keeps SAR below the low");
+        assert!(s[14] > all[14].h, "a break turns the trend and lifts SAR above the high");
     }
 
     #[test]

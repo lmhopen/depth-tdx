@@ -410,13 +410,15 @@ pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: u
     let x = |i: usize| fr.x(i as f32);
     let col = |c: &Option<String>, k: usize| c.as_deref().and_then(script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
     let at = |v: &[f64], i: usize| v.get(i).copied().filter(|v| v.is_finite());
+    // a condition counts only when it is a real, non-zero value: DRAWNULL leaves a gap, not a mark
+    let truthy = |c: &[f64], i: usize| c.get(i).copied().is_some_and(|v| v.is_finite() && v != 0.0);
     for (k, s) in o.shapes.iter().enumerate() {
         match s {
             Shape::Stick { cond, p1, p2, width, empty, color } => {
                 let w = if *width <= 0.0 { 1.0 } else { (bw * (width / 4.0).clamp(0.0, 1.0) as f32).max(1.0) };
                 let c = col(color, k);
                 for i in i0..=i1 {
-                    if cond.get(i).copied().unwrap_or(0.0) == 0.0 { continue; }
+                    if !truthy(cond, i) { continue; }
                     let (Some(a), Some(b)) = (at(p1, i), at(p2, i)) else { continue };
                     let (ya, yb) = (y(a), y(b));
                     let r = Rect::from_min_max(pos2(x(i) - w / 2.0, ya.min(yb)), pos2(x(i) + w / 2.0, ya.max(yb)));
@@ -432,7 +434,7 @@ pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: u
                     None => { let c = fill(col(color, k)); (Some(c), Some(c)) }
                 };
                 for i in i0..i1 {
-                    let on = |j: usize| cond.as_ref().is_none_or(|c| c.get(j).copied().unwrap_or(0.0) != 0.0);
+                    let on = |j: usize| cond.as_ref().is_none_or(|c| truthy(c, j));
                     if !on(i) || !on(i + 1) { continue; }
                     let (Some(a0), Some(a1), Some(b0), Some(b1)) = (at(a, i), at(a, i + 1), at(b, i), at(b, i + 1)) else { continue };
                     let c = if a0 >= b0 { c1 } else { c2 };
@@ -443,14 +445,14 @@ pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: u
             Shape::Text { cond, at: a, text, color } => {
                 let c = col(color, k);
                 for i in i0..=i1 {
-                    if cond.get(i).copied().unwrap_or(0.0) == 0.0 { continue; }
+                    if !truthy(cond, i) { continue; }
                     if let Some(v) = at(a, i) { p.text(pos2(x(i), y(v) - 3.0), Align2::CENTER_BOTTOM, text, prop(10.0), c); }
                 }
             }
             Shape::Number { cond, at: a, vals, color } => {
                 let c = col(color, k);
                 for i in i0..=i1 {
-                    if cond.get(i).copied().unwrap_or(0.0) == 0.0 { continue; }
+                    if !truthy(cond, i) { continue; }
                     if let (Some(v), Some(n)) = (at(a, i), at(vals, i)) { p.text(pos2(x(i), y(v) - 3.0), Align2::CENTER_BOTTOM, crate::tdx::fmt_num(n), prop(10.0), c); }
                 }
             }
@@ -458,7 +460,7 @@ pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: u
                 let c = col(color, k);
                 let glyph = match icon { 1 => "▲", 2 => "▼", 3 => "●", _ => "◆" };
                 for i in i0..=i1 {
-                    if cond.get(i).copied().unwrap_or(0.0) == 0.0 { continue; }
+                    if !truthy(cond, i) { continue; }
                     if let Some(v) = at(a, i) { p.text(pos2(x(i), y(v)), Align2::CENTER_CENTER, glyph, prop(10.0), c); }
                 }
             }
@@ -466,10 +468,10 @@ pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: u
                 let c = col(color, k);
                 let mut start: Option<(usize, f64)> = None;
                 for i in 0..=i1 {
-                    if c1.get(i).copied().unwrap_or(0.0) != 0.0 {
+                    if truthy(c1, i) {
                         if let Some(v) = at(p1, i) { start = Some((i, v)); }
                     }
-                    if c2.get(i).copied().unwrap_or(0.0) == 0.0 { continue; }
+                    if !truthy(c2, i) { continue; }
                     let (Some((s, a)), Some(b)) = (start, at(p2, i)) else { continue };
                     let (xa, ya, xb, yb) = (x(s), y(a), x(i), y(b));
                     let (mut x2, mut y2) = (xb, yb);
@@ -483,7 +485,7 @@ pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: u
             }
             Shape::Polyline { cond, at: a, color } => {
                 let c = col(color, k);
-                let pts: Vec<Pos2> = (0..=i1).filter(|i| cond.get(*i).copied().unwrap_or(0.0) != 0.0)
+                let pts: Vec<Pos2> = (0..=i1).filter(|i| truthy(cond, *i))
                     .filter_map(|i| at(a, i).map(|v| pos2(x(i), y(v)))).collect();
                 if pts.len() > 1 { p.add(egui::Shape::line(pts, Stroke::new(1.0, c))); }
             }
@@ -491,7 +493,7 @@ pub(super) fn draw_shapes(painter: &egui::Painter, o: &crate::script::Out, i0: u
                 let c = col(color, k);
                 let sw = (*width as f32).max(1.0);
                 for i in i0..=i1 {
-                    if cond.get(i).copied().unwrap_or(0.0) == 0.0 { continue; }
+                    if !truthy(cond, i) { continue; }
                     let (Some(pv), Some(sl), Some(ln), Some(dr)) = (at(price, i), at(slope, i), at(len, i), at(direct, i)) else { continue };
                     let l = ln.round() as i64;
                     if l <= 0 { continue; }
