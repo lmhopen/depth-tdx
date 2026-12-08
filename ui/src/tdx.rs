@@ -2,7 +2,8 @@
 //! chart's bars. The numeric language is the common "分析家 / 麦语法" subset (assignments, expressions, MA / EMA /
 //! REF / HHV / CROSS / IF, ...); the drawing statements (DRAWTEXT, DRAWICON, STICKLINE, DRAWBAND, DRAWLINE,
 //! POLYLINE, DRAWTEXT_FIX, ...) become `Shape`s the chart paints. Values are whole columns, one per bar, NaN =
-//! no value.
+//! no value. Cross-period references (`C#WEEK`, `O#MONTH`, `H#QUARTER`, `V#YEAR`, ...) read the value
+//! from the bars of that higher period, which is how copied main-chart formulas paint week / month areas.
 use std::collections::HashMap;
 use std::rc::Rc;
 use depth::agg::Bar;
@@ -86,6 +87,40 @@ enum EK {
     Not(Box<Expr>),
     Bin(String, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
+    /// `C#WEEK`: the value of the inner expression on the bars of a higher period
+    Period(Box<Expr>, Period),
+}
+
+/// A higher period for a cross-period reference (通达信 `#WEEK` / `#MONTH` / `#SEASON` / `#YEAR`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Period { Day, Week, Month, Quarter, Year }
+
+impl Period {
+    fn parse(s: &str) -> Option<Period> {
+        Some(match s {
+            "DAY" => Period::Day,
+            "WEEK" => Period::Week,
+            "MONTH" => Period::Month,
+            "QUARTER" | "SEASON" => Period::Quarter,
+            "YEAR" => Period::Year,
+            _ => return None,
+        })
+    }
+
+    /// The higher-period bar a bar at `t` (ms, UTC) belongs to: equal keys are one such bar.
+    fn key(self, t: i64) -> i64 {
+        let d = t.div_euclid(86_400_000);
+        let (y, m, _) = civil_from_days(d);
+        let (y, m) = (y, m as i64);
+        match self {
+            Period::Day => d,
+            // 1970-01-01 was a Thursday, so a week runs from the Monday at a multiple of 7 days
+            Period::Week => d - (d + 3).rem_euclid(7),
+            Period::Month => y * 12 + m - 1,
+            Period::Quarter => y * 4 + (m - 1) / 3,
+            Period::Year => y,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -234,7 +269,7 @@ pub(crate) fn is_param_name(s: &str) -> bool {
 // ---------------------------------------------------------------------- lexer
 
 #[derive(Clone, Debug, PartialEq)]
-enum Tok { Num(f64), Ident(String), Str(String), Op(String), LP, RP, Comma, Semi, Colon, Assign, Eof }
+enum Tok { Num(f64), Ident(String), Str(String), Op(String), LP, RP, Comma, Semi, Colon, Assign, Hash, Eof }
 
 fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
     let c: Vec<char> = src.chars().collect();
@@ -289,6 +324,7 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         }
         let t = match ch {
             '(' => Tok::LP, ')' => Tok::RP, ',' => Tok::Comma, ';' => Tok::Semi, ':' => Tok::Colon,
+            '#' => Tok::Hash,
             '+' | '-' | '*' | '/' | '^' | '>' | '<' | '=' | '!' => Tok::Op(ch.to_string()),
             _ => return Err(format!("unexpected character '{ch}' (line {line})")),
         };
@@ -490,22 +526,34 @@ impl Parser {
 
     fn primary(&mut self) -> Result<Expr, String> {
         let line = self.line();
-        match self.bump() {
-            Tok::Num(n) => Ok(Expr { line, k: EK::Num(n) }),
-            Tok::Str(s) => Ok(Expr { line, k: EK::Str(s) }),
+        let e = match self.bump() {
+            Tok::Num(n) => Expr { line, k: EK::Num(n) },
+            Tok::Str(s) => Expr { line, k: EK::Str(s) },
             Tok::Ident(name) => {
                 if self.peek() == &Tok::LP {
-                    Ok(Expr { line, k: EK::Call(name, self.args()?) })
+                    Expr { line, k: EK::Call(name, self.args()?) }
                 } else {
-                    Ok(Expr { line, k: EK::Var(name) })
+                    Expr { line, k: EK::Var(name) }
                 }
             }
             Tok::LP => {
                 let e = self.expr()?;
                 self.expect(&Tok::RP, "')'")?;
-                Ok(e)
+                e
             }
-            t => Err(format!("unexpected {t:?} (line {line})")),
+            t => return Err(format!("unexpected {t:?} (line {line})")),
+        };
+        self.period_of(e)
+    }
+
+    /// The `#WEEK` / `#MONTH` / `#QUARTER` / `#YEAR` suffix of a cross-period reference.
+    fn period_of(&mut self, e: Expr) -> Result<Expr, String> {
+        if !self.eat(&Tok::Hash) { return Ok(e); }
+        let line = self.line();
+        let Tok::Ident(name) = self.bump() else { return Err(format!("expected a period after '#' (line {line})")) };
+        match Period::parse(&name) {
+            Some(p) => Ok(Expr { line, k: EK::Period(Box::new(e), p) }),
+            None => Err(format!("'#{name}' is not a period Depth has: use #DAY, #WEEK, #MONTH, #QUARTER or #YEAR (line {line})")),
         }
     }
 }
@@ -560,11 +608,9 @@ impl<'a> Ev<'a> {
                 Stmt::Plot { name, e, color, hist, nodraw } => {
                     let v = self.eval(e)?;
                     self.vars.insert(name.clone(), v);
-                    if !nodraw {
-                        if plots.len() >= 64 { return Err(format!("more than 64 plots (at {name})")); }
-                        let vals = self.vec(v);
-                        plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, vals });
-                    }
+                    if plots.len() >= 64 { return Err(format!("more than 64 plots (at {name})")); }
+                    // NODRAW keeps its values for the legend, the drawing code skips the line itself
+                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw: *nodraw, vals: self.vec(v) });
                 }
                 Stmt::Draw(d) => self.draw(d)?,
             }
@@ -585,12 +631,46 @@ impl<'a> Ev<'a> {
             EK::Neg(x) => { let v = self.eval(x)?; self.map1(v, |x| -x) }
             EK::Not(x) => { let v = self.eval(x)?; self.map1(v, |x| if x == 0.0 { 1.0 } else { 0.0 }) }
             EK::Bin(op, a, b) => { let (a, b) = (self.eval(a)?, self.eval(b)?); self.bin(op, a, b, line)? }
+            EK::Period(x, p) => self.period(x, *p)?,
             EK::Call(name, args) => {
                 let mut v = Vec::with_capacity(args.len());
                 for a in args { v.push(self.eval(a)?); }
                 self.call(name, &v, line)?
             }
         })
+    }
+
+    /// A cross-period reference: the value on the bars of a higher period. Prices take the bucket's
+    /// open / highest / lowest / close and volumes its sum; any other expression takes the bucket's
+    /// last value, which stands in for recomputing the formula on that period.
+    fn period(&mut self, e: &Expr, p: Period) -> Result<Val, String> {
+        let v = self.eval(e)?;
+        let vals = self.vec(v);
+        let keys: Vec<i64> = self.bars.iter().map(|b| p.key(b.t)).collect();
+        // per higher-period bar: first, highest, lowest, last, sum
+        let mut acc: HashMap<i64, [f64; 5]> = HashMap::new();
+        for (i, &k) in keys.iter().enumerate() {
+            let x = vals[i];
+            let a = acc.entry(k).or_insert([f64::NAN, f64::NAN, f64::NAN, f64::NAN, 0.0]);
+            if !x.is_finite() { continue; }
+            if !a[0].is_finite() { a[0] = x; }
+            a[1] = if a[1].is_finite() { a[1].max(x) } else { x };
+            a[2] = if a[2].is_finite() { a[2].min(x) } else { x };
+            a[3] = x;
+            a[4] += x;
+        }
+        let col = match &e.k { EK::Var(n) => Some(n.as_str()), _ => None };
+        let out: Vec<f64> = keys.iter().map(|k| {
+            let Some(a) = acc.get(k) else { return f64::NAN };
+            match col {
+                Some("O" | "OPEN") => a[0],
+                Some("H" | "HIGH") => a[1],
+                Some("L" | "LOW") => a[2],
+                Some("V" | "VOL" | "VOLUME" | "AMOUNT" | "BUYVOL" | "SELLVOL") => a[4],
+                _ => a[3],
+            }
+        }).collect();
+        Ok(self.series(out))
     }
 
     fn column(&mut self, name: &str) -> Option<Val> {
@@ -1693,6 +1773,26 @@ mod tests {
     }
 
     #[test]
+    fn a_cross_period_reference_reads_the_higher_period_bars() {
+        // 1970-01-05 was a Monday: two full weeks, one bar a day, all in January
+        let day = 86_400_000i64;
+        let bars: Vec<Bar> = (0..14).map(|i| {
+            let x = i as f64;
+            Bar { t: (4 + i) * day, o: 100.0 + x, h: 101.0 + x, l: 99.0 + x, c: 100.0 + x, vol: 2.0, ..Default::default() }
+        }).collect();
+        let o = Tdx::parse("WO:O#WEEK;\nWH:H#WEEK;\nWL:L#WEEK;\nWC:C#WEEK;\nWV:V#WEEK;\nMO:O#MONTH;", "x").unwrap().run(&bars);
+        assert_eq!(o.err, None);
+        let v = |k: usize, i: usize| o.plots[k].vals[i];
+        assert_eq!((v(0, 0), v(0, 6), v(0, 7)), (100.0, 100.0, 107.0), "weekly open is the week's first bar");
+        assert_eq!((v(1, 3), v(1, 13)), (107.0, 114.0), "weekly high is the week's highest high");
+        assert_eq!((v(2, 0), v(2, 13)), (99.0, 106.0), "weekly low is the week's lowest low");
+        assert_eq!((v(3, 2), v(3, 9)), (106.0, 113.0), "weekly close is the week's last bar");
+        assert_eq!(v(4, 0), 14.0, "weekly volume sums the week's bars");
+        assert_eq!(v(5, 12), 100.0, "one month covers the whole window, so every bar reads its open");
+        assert!(Tdx::parse("A:C#FORTNIGHT;", "x").is_err(), "an unknown period is an error, not silently nothing");
+    }
+
+    #[test]
     fn copied_formula_helpers_and_missing_crypto_data() {
         // AND/OR/NOT as calls, XMA, a chips gap, a rectangle, FORCAST/SUMBARS/BARSLASTCOUNT
         let o = run("A:AND(C>O, V>0);\nB:OR(A, NOT(A));\nX:XMA(C,5);\nW:WINNER(C);\nDRAWRECTREL(0,0,100,100);\nF:FORCAST(C,5);\nS:SUMBARS(V,1000);\nBC:BARSLASTCOUNT(C>O);", 30);
@@ -1812,11 +1912,14 @@ B:A,COLORRED;", 6);
         // Tongdaxin plots a bare call: IF(cond, value, DRAWNULL) is a two-colour line
         let o = run("PMA:MA(C,5),NODRAW;\nIF(PMA>REF(PMA,1),PMA,DRAWNULL),COLORRED;\nIF(PMA<REF(PMA,1),PMA,DRAWNULL),COLORGREEN;", 8);
         assert_eq!(o.err, None);
-        assert_eq!(o.plots.len(), 2, "the NODRAW line draws nothing");
-        assert_eq!(o.plots[0].color.as_deref(), Some("#ff4d4d"));
-        assert_eq!(o.plots[1].color.as_deref(), Some("#26c281"));
-        // the two lines never light up on the same bar
-        let both = o.plots[0].vals.iter().zip(&o.plots[1].vals).filter(|(a, b)| a.is_finite() && b.is_finite()).count();
+        // NODRAW draws nothing but keeps its name and values for the legend
+        assert_eq!(o.plots.len(), 3);
+        assert!(o.plots[0].nodraw && o.plots[0].title == "PMA" && o.plots[0].vals[7].is_finite());
+        assert!(!o.plots[1].nodraw && !o.plots[2].nodraw);
+        assert_eq!(o.plots[1].color.as_deref(), Some("#ff4d4d"));
+        assert_eq!(o.plots[2].color.as_deref(), Some("#26c281"));
+        // the two drawn lines never light up on the same bar
+        let both = o.plots[1].vals.iter().zip(&o.plots[2].vals).filter(|(a, b)| a.is_finite() && b.is_finite()).count();
         assert_eq!(both, 0);
     }
 

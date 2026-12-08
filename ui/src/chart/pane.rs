@@ -315,22 +315,33 @@ impl Chart {
             Pane::Script(i) => {
                 let (o, hov) = (&self.script_out[i as usize], hi);
                 if let Some(e) = &o.err { label(e.clone(), warn(), lx); return None; }
-                let mut seen: Vec<f64> = o.plots.iter().flat_map(|p| p.vals[i0..=i1].iter().copied().filter(|v| v.is_finite())).collect();
+                let mut seen: Vec<f64> = o.plots.iter().filter(|p| !p.nodraw).flat_map(|p| p.vals[i0..=i1].iter().copied().filter(|v| v.is_finite())).collect();
                 for s in &o.shapes { s.values(&mut seen); }
-                if seen.is_empty() { return None; }
+                // only NODRAW lines: nothing to draw or scale, but their names and values still show
+                if seen.is_empty() {
+                    for (k, pl) in o.plots.iter().enumerate() {
+                        let col = pl.color.as_deref().and_then(script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
+                        if let Some(v) = pl.vals.get(hov).filter(|v| v.is_finite()) {
+                            let s = if pl.title.is_empty() { fmt_big(*v) } else { format!("{} {}", pl.title, fmt_big(*v)) };
+                            lx = label(s, col, lx);
+                        }
+                    }
+                    return None;
+                }
                 let (lo, hi) = fit(range(&seen, o.plots.iter().any(|p| p.hist)));
                 zero_line(lo, hi);
                 let zy = y_of(0.0, lo, hi, inner);
                 let bw = (self.bar_w * 0.7).max(1.0);
                 for (k, pl) in o.plots.iter().enumerate() {
                     let col = pl.color.as_deref().and_then(script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
-                    if pl.hist {
+                    // NODRAW: no line/bars, the legend entry below still shows
+                    if !pl.nodraw && pl.hist {
                         for (j, v) in pl.vals[i0..=i1].iter().enumerate().filter(|(_, v)| v.is_finite() && **v != 0.0) {
                             let (x, yv) = (fr.x((i0 + j) as f32), y_of(*v, lo, hi, inner));
                             let c = if pl.color.is_some() { col } else if *v > 0.0 { up() } else { dn() };
                             painter.rect_filled(Rect::from_min_max(pos2(x - bw / 2.0, zy.min(yv)), pos2(x + bw / 2.0, zy.max(yv))), 0, c.linear_multiply(0.7));
                         }
-                    } else {
+                    } else if !pl.nodraw {
                         // a NaN breaks the line
                         let mut run: Vec<(usize, f64)> = vec![];
                         for (j, v) in pl.vals[i0..=i1].iter().enumerate() {

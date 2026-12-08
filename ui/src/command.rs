@@ -49,10 +49,16 @@ fn indicators(w: &str, list: &[(String, String)]) -> Vec<(u8, u8, f64, Cmd)> {
     }).collect()
 }
 
-/// The indicators the command bar can offer, by (file stem, display name); none while scripts are off.
+/// The indicators the command bar can offer, by (stem, display name): the built-in main-chart overlays
+/// (`sys:MA`, typed as "ma") and the files of the indicators folder.
 fn indicator_list() -> Vec<(String, String)> {
-    if !crate::script::on() { return vec![]; }
-    crate::script::list().into_iter().map(|(stem, name, _)| (stem, name)).collect()
+    let scripts = if crate::script::on() { crate::script::list() } else { vec![] };
+    // an edited built-in's copy supersedes the built-in of the same name, so "ma" never lists two MAs
+    let mut v: Vec<(String, String)> = crate::builtin::MAIN.iter()
+        .filter(|b| !scripts.iter().any(|(stem, ..)| stem.eq_ignore_ascii_case(&b.stem())))
+        .map(|b| (b.key(), b.name.to_string())).collect();
+    v.extend(scripts.into_iter().map(|(stem, name, _)| (stem, name)));
+    v
 }
 
 /// The chart's intervals (chart.rs TFS).

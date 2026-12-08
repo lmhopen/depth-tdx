@@ -17,7 +17,9 @@ const MAX_PLOTS: usize = 16;
 const LIVE_EVERY: Duration = Duration::from_secs(1);
 const SCAN_EVERY: Duration = Duration::from_secs(1);
 
-pub struct Plot { pub title: String, pub color: Option<String>, pub hist: bool, pub vals: Vec<f64> }
+/// One line of a script: `nodraw` is a Tongdaxin `NODRAW` line — it draws nothing, but its name and
+/// value stay in the legend.
+pub struct Plot { pub title: String, pub color: Option<String>, pub hist: bool, pub nodraw: bool, pub vals: Vec<f64> }
 
 /// A script's output for one chart: one value per chart bar in every plot, plus the drawing statements a
 /// Tongdaxin formula produced (empty for a JS script). `overlay`: draw on the price plot, not in a pane.
@@ -278,7 +280,7 @@ fn call<'js>(ctx: &Ctx<'js>, bars: &[Bar]) -> rquickjs::Result<Vec<Plot>> {
         if vals.len() < bars.len() { let mut v = vec![f64::NAN; bars.len() - vals.len()]; v.append(&mut vals); vals = v; }
         vals.drain(..vals.len() - bars.len());
         Ok(Plot { title: p.get::<_, Option<String>>("title")?.unwrap_or_else(|| if i == 0 { String::new() } else { format!("#{}", i + 1) }),
-            color: p.get("color")?, hist: p.get::<_, Option<String>>("style")?.as_deref() == Some("hist"), vals })
+            color: p.get("color")?, hist: p.get::<_, Option<String>>("style")?.as_deref() == Some("hist"), nodraw: false, vals })
     }).collect()
 }
 

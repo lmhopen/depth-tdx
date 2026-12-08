@@ -379,6 +379,7 @@ pane.ind.toggle = Show / hide sub-pane indicator
 pane.count = Indicator windows
 pane.count.win = window(s)
 main.ind.pick_hint = Double-click an indicator to use it
+main.ind.search = Search indicators by name
 main.ind.none = No indicators yet
 main.ind.no_params = This indicator has no parameters
 tpl.window = Window

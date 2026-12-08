@@ -279,6 +279,8 @@ pub struct Chart {
     #[serde(skip)] overlay_out: Vec<std::sync::Arc<crate::script::Out>>,
     /// open 主图指标 dialogs: the picker's mode and the parameter window
     #[serde(skip)] ind_pick: Option<main_ind::IndPick>,
+    /// 查找指标: what is typed into the picker's filter box (not persisted).
+    #[serde(skip)] ind_search: String,
     #[serde(skip)] ind_win: Option<main_ind::ParamsWin>,
     /// 副图指标: the sub-pane the right-click menu belongs to (its index, where it opened, the bar time)
     #[serde(skip)] pane_menu: Option<(usize, Pos2, i64)>,
@@ -312,7 +314,7 @@ impl Default for Chart {
     fn default() -> Self {
         Chart {
             tf: 1, src: None, heat: true, liqmap: false, liq: LiqCache::default(), view: charting::Chart::default(), reset_req: false, auto_req: false, bar_w: 7.0, cache: HeatCache::default(), walls_at: Default::default(),
-            drawings: Default::default(), tool: None, pending: vec![], hot: None, drag: None, committed: None, undo: vec![], redo: vec![], menu: None, replay: None, alert_px: Default::default(), fired: vec![], toast: None, multi: false, sym: String::new(), pick: false, pick_rect: Rect::NOTHING, line_hot: None, line_drag: None, pending_move: None, actions: vec![], confirm: true, trading: false, equity: None, amends: false, skin: false, risk_pct: 1.0, layout: "1".into(), layout_req: None, scripts: vec![], script_out: vec![], main_ind: None, main_ind_on: true, overlay_tmp: vec![], ind_params: Default::default(), main_out: None, overlay_out: vec![], ind_pick: None, ind_win: None, pane_menu: None, pane_list: vec![], pane_order: vec![], pane_count_req: None, panic_line: vec![], panic_key: (0, 0), fng_hist: vec![], templates: vec![], tpl_win: false, tpl_save: false, tpl_rename: None, tpl_sel: None, tpl_name: String::new(), ind: Ind::default(), hide: false, alert_sound: "depth:chime".into(), ma: false, mas: default_mas(), magnet: true, sr: true, walls: true, mark: true, breakouts: true, vwap: true, bb: false, fp: false, fp_style: 0, whales: false, fills_on: true, algos: true, whale_usd: 100_000.0, cone: false, poly: false, odds: vec![], mark_ex: None, style: 2, lines: vec![], wants_options: false, fills: vec![], base_unit: String::new(), scale: Scale::Linear,
+            drawings: Default::default(), tool: None, pending: vec![], hot: None, drag: None, committed: None, undo: vec![], redo: vec![], menu: None, replay: None, alert_px: Default::default(), fired: vec![], toast: None, multi: false, sym: String::new(), pick: false, pick_rect: Rect::NOTHING, line_hot: None, line_drag: None, pending_move: None, actions: vec![], confirm: true, trading: false, equity: None, amends: false, skin: false, risk_pct: 1.0, layout: "1".into(), layout_req: None, scripts: vec![], script_out: vec![], main_ind: None, main_ind_on: true, overlay_tmp: vec![], ind_params: Default::default(), main_out: None, overlay_out: vec![], ind_pick: None, ind_search: String::new(), ind_win: None, pane_menu: None, pane_list: vec![], pane_order: vec![], pane_count_req: None, panic_line: vec![], panic_key: (0, 0), fng_hist: vec![], templates: vec![], tpl_win: false, tpl_save: false, tpl_rename: None, tpl_sel: None, tpl_name: String::new(), ind: Ind::default(), hide: false, alert_sound: "depth:chime".into(), ma: false, mas: default_mas(), magnet: true, sr: true, walls: true, mark: true, breakouts: true, vwap: true, bb: false, fp: false, fp_style: 0, whales: false, fills_on: true, algos: true, whale_usd: 100_000.0, cone: false, poly: false, odds: vec![], mark_ex: None, style: 2, lines: vec![], wants_options: false, fills: vec![], base_unit: String::new(), scale: Scale::Linear,
             panes: vec![(Pane::Vol, true), (Pane::Cvd, true), (Pane::Oi, true), (Pane::Funding, false), (Pane::Basis, false), (Pane::Ls, false), (Pane::Premium, false), (Pane::Ofi, false), (Pane::BookFlow, false), (Pane::Rsi, false), (Pane::Macd, false), (Pane::Delta, false), (Pane::Iv, false), (Pane::Skew, false), (Pane::Fear, false)],
             pane_h: vec![], pane_tops: vec![], pane_drag: None, pane_zoom: vec![], pane_shift: vec![], pane_zoom_drag: None, pane_pan: None, pane_rects: vec![],
         }
@@ -560,6 +562,39 @@ impl Chart {
     pub fn show_script(&mut self, stem: &str) {
         if crate::script::draws_on_main(stem) { self.set_main_ind(stem); return; }
         if !self.scripts.iter().any(|s| s == stem) { self.scripts.push(stem.to_string()); }
+    }
+
+    /// Shows an indicator by the key the indicator lists use: a built-in main-chart overlay
+    /// (`sys:MA`) or a script of the indicators folder.
+    pub fn show_indicator(&mut self, key: &str) {
+        match key.strip_prefix("sys:").and_then(crate::builtin::find) {
+            Some(b) => self.set_overlay(b.switch, true),
+            None => self.show_script(key),
+        }
+    }
+
+    /// 公式管理器: shows a built-in's editable copy, and turns the built-in itself off so the same lines
+    /// are not drawn twice.
+    pub fn show_copy(&mut self, stem: &str) {
+        if let Some(b) = crate::builtin::MAIN.iter().find(|b| b.stem().eq_ignore_ascii_case(stem)) {
+            self.set_overlay(b.switch, false);
+        }
+        self.show_script(stem);
+    }
+
+    /// 主图指标: whether a built-in overlay is on (the picker's check state).
+    pub(crate) fn overlay_on(&self, s: crate::builtin::Switch) -> bool {
+        use crate::builtin::Switch::*;
+        match s { Ma => self.ma, Boll => self.bb, Vwap => self.vwap, Sr => self.sr, Footprint => self.fp, Liqmap => self.liqmap, Walls => self.walls, Mark => self.mark }
+    }
+
+    /// 主图指标: turns a built-in overlay on or off.
+    pub(crate) fn set_overlay(&mut self, s: crate::builtin::Switch, on: bool) {
+        use crate::builtin::Switch::*;
+        match s {
+            Ma => self.ma = on, Boll => self.bb = on, Vwap => self.vwap = on, Sr => self.sr = on,
+            Footprint => self.fp = on, Liqmap => self.liqmap = on, Walls => self.walls = on, Mark => self.mark = on,
+        }
     }
 
     /// T1_FEAR: leaves only the 恐慌 pane on (screenshots).

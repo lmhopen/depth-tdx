@@ -378,6 +378,7 @@ pane.ind.toggle = 显隐副图指标
 pane.count = 指标窗口个数
 pane.count.win = 个窗口
 main.ind.pick_hint = 双击指标名即可切换
+main.ind.search = 输入名字查找指标
 main.ind.none = 暂无可用指标
 main.ind.no_params = 当前指标没有可调整的参数
 tpl.window = 窗口

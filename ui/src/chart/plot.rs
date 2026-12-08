@@ -153,18 +153,21 @@ impl Chart {
                 || self.overlay_out.iter().any(|m| m.name == o.name) { continue; }
             for (k, pl) in o.plots.iter().enumerate() {
                 let col = pl.color.as_deref().and_then(pane::script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
-                let clip = painter.with_clip_rect(main_plot);
-                let mut pts: Vec<Pos2> = vec![];
-                let flush = |pts: &mut Vec<Pos2>| {
-                    if pts.len() > 1 { clip.add(egui::Shape::line(std::mem::take(pts), Stroke::new(1.2, col))); } else { pts.clear(); }
-                };
-                for i in i0..=i1 {
-                    match pl.vals.get(i).copied().filter(|v| v.is_finite()) {
-                        Some(v) => pts.push(pos2(fr.x(i as f32), y(v))),
-                        None => flush(&mut pts),
+                // NODRAW: no line, but its legend entry below still shows
+                if !pl.nodraw {
+                    let clip = painter.with_clip_rect(main_plot);
+                    let mut pts: Vec<Pos2> = vec![];
+                    let flush = |pts: &mut Vec<Pos2>| {
+                        if pts.len() > 1 { clip.add(egui::Shape::line(std::mem::take(pts), Stroke::new(1.2, col))); } else { pts.clear(); }
+                    };
+                    for i in i0..=i1 {
+                        match pl.vals.get(i).copied().filter(|v| v.is_finite()) {
+                            Some(v) => pts.push(pos2(fr.x(i as f32), y(v))),
+                            None => flush(&mut pts),
+                        }
                     }
+                    flush(&mut pts);
                 }
-                flush(&mut pts);
                 // the legend follows the crosshair; off a bar it shows the newest value
                 let shown = pl.vals.get(hi_idx).copied().filter(|v| v.is_finite())
                     .or_else(|| pl.vals.get(i0..=i1).unwrap_or_default().iter().rev().copied().find(|v| v.is_finite()));
@@ -461,6 +464,10 @@ impl Chart {
         let y3 = main.top() + if mas.is_empty() && lmax <= 0.0 { 33.0 } else { 52.0 };
         let slot3 = painter.add(egui::Shape::Noop);
         let mut lx = main.left() + 6.0;
+        // the main indicator's name comes first, the title a sub-pane shows, so it is identifiable too
+        if let Some(name) = self.main_name() {
+            lx = painter.text(pos2(lx, y3), Align2::LEFT_CENTER, name, prop_m(12.0), mu()).right() + 12.0;
+        }
         for (k, v, col) in &legend3 {
             painter.circle_filled(pos2(lx + 3.0, y3), 3.0, *col);
             lx = kv(lx + 10.0, y3, k, v.clone(), *col);

@@ -2,6 +2,7 @@
 //! view, order book / tape, venue table and status bar.
 mod account;
 mod book;
+mod builtin;
 mod chart;
 mod order;
 pub(crate) mod kit;
@@ -1473,6 +1474,10 @@ impl App {
         }
         // T1_CLEAR=1 runs 删除当前指标 once (screenshots)
         if std::env::var("T1_CLEAR").is_ok() { if !self.shot_sent && self.started.elapsed().as_secs() < 2 { self.chart.clear_main_ind(); } }
+        // T1_IND=1 opens 选择主图指标, =2 临时叠加其它指标 (screenshots)
+        if let Ok(v) = std::env::var("T1_IND") {
+            if !self.shot_sent && self.started.elapsed().as_secs() < 2 { self.chart.open_main_pick(v == "2"); }
+        }
         // T1_PANE=1 opens the first sub-pane's indicator menu; =2 its indicator picker (screenshots)
         if let Ok(v) = std::env::var("T1_PANE") {
             if !self.shot_sent && self.started.elapsed().as_secs() < 2 {
@@ -1498,7 +1503,7 @@ impl App {
                     command::Cmd::Tf(tf) => self.chart.tf = tf,
                     command::Cmd::Venue(e) => { let _ = self.call(&ctx, &serde_json::json!({"op": "set_trade_venue", "ex": native::ex_name(e)})); }
                     command::Cmd::Settings(n) => self.settings.open_tab(n),
-                    command::Cmd::Indicator { stem, .. } => self.chart.show_script(&stem),
+                    command::Cmd::Indicator { stem, .. } => self.chart.show_indicator(&stem),
                 }
             }
         }
@@ -1512,6 +1517,8 @@ impl App {
         // the formula manager is a modal of its own; opening it closes the settings dialog under it
         if formula::is_open() { self.settings.open = false; }
         formula::show(&ctx);
+        // a built-in indicator just edited now lives in a formula copy: the chart draws that copy
+        if let Some(stem) = formula::take_show() { self.chart.show_copy(&stem); }
         formula_edit::show(&ctx);
         self.eng.ensure_tf(chart::native_tf(self.chart.tf) as u32, &ctx);
         let n = layout_cells(&self.layout, egui::Rect::NOTHING).len();

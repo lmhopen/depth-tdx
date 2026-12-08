@@ -16,9 +16,11 @@ pub(super) enum IndPick {
     Pane(usize),
 }
 
-/// One row of the indicator picker: a built-in sub-pane or a script of the indicators folder.
+/// One row of the indicator picker: a built-in sub-pane, a built-in main-chart overlay, or a script of
+/// the indicators folder.
 pub(super) enum PickRow {
     Builtin(Pane),
+    Overlay(&'static crate::builtin::Main),
     Script(String),
 }
 
@@ -60,6 +62,12 @@ impl Chart {
     }
 
     /// 显隐主图指标.
+    /// The name the main slot draws, shown like a sub-pane's title; a `{主图}` script fills it too.
+    pub(super) fn main_name(&self) -> Option<&str> {
+        if let Some(o) = &self.main_out { return Some(&o.name); }
+        self.script_out.iter().zip(&self.scripts).rev().find(|(o, _)| o.overlay).map(|(o, _)| o.name.as_str())
+    }
+
     pub(super) fn toggle_main_ind(&mut self) {
         if self.main_ind.is_some() { self.main_ind_on = !self.main_ind_on; }
         // a {主图} script has no hidden state: hiding it means taking it off the chart
@@ -154,9 +162,14 @@ impl Chart {
             // 副图指标: the pane being replaced and the script it shows now
             let cur_pane = match mode { IndPick::Pane(id) => self.pane_list.get(id).copied(), _ => None };
             let cur_stem = cur_pane.and_then(|p| match p { Pane::Script(i) => self.scripts.get(i as usize).cloned(), _ => None });
-            let builtin: Vec<Pane> = if matches!(mode, IndPick::Pane(_)) {
+            let builtin_panes: Vec<Pane> = if matches!(mode, IndPick::Pane(_)) {
                 self.panes.iter().filter(|(p, _)| !p.perp_only() || market == Market::Perp).map(|(p, _)| *p).collect()
             } else { vec![] };
+            // 主图指标: the built-in overlays (MA, BOLL, ...) come before the scripts, which replace the slot
+            let overlays: Vec<&'static crate::builtin::Main> = match mode {
+                IndPick::Pane(_) => vec![],
+                _ => crate::builtin::MAIN.iter().filter(|b| !b.perp_only || market == Market::Perp).collect(),
+            };
             let scripts = crate::script::list();
             let mut open = true;
             let mut choose = None;
@@ -165,12 +178,33 @@ impl Chart {
                 .resizable(true).collapsible(false).default_width(320.0).default_height(380.0).show(&ctx, |ui| {
                 ui.label(RichText::new(t("main.ind.pick_hint")).font(prop(11.5)).color(mu()));
                 ui.add_space(4.0);
+                ui.add(egui::TextEdit::singleline(&mut self.ind_search)
+                    .hint_text(t("main.ind.search")).desired_width(f32::INFINITY));
+                ui.add_space(4.0);
+                // 查找指标: the typed text keeps only the rows whose name (or file) contains it
+                let q = self.ind_search.trim().to_lowercase();
+                let hit = |s: &str| ind_hit(&q, s);
+                let mut shown = 0usize;
                 egui::ScrollArea::vertical().id_salt("ind-picker-list").max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
-                    if builtin.is_empty() && scripts.is_empty() { ui.label(RichText::new(t("main.ind.none")).font(prop(12.0)).color(mu())); }
-                    for p in &builtin {
-                        if ui.selectable_label(cur_pane == Some(*p), t(p.key())).double_clicked() { choose = Some(PickRow::Builtin(*p)); }
+                    for p in &builtin_panes {
+                        let name = t(p.key());
+                        if !hit(name) { continue; }
+                        shown += 1;
+                        if ui.selectable_label(cur_pane == Some(*p), name).double_clicked() { choose = Some(PickRow::Builtin(*p)); }
+                    }
+                    if overlays.iter().any(|b| hit(&b.name)) {
+                        ui.add_space(2.0);
+                        ui.label(RichText::new(l("Built-in")).font(prop(11.0)).color(mu()));
+                    }
+                    for b in &overlays {
+                        if !hit(&b.name) { continue; }
+                        shown += 1;
+                        let on = self.overlay_on(b.switch);
+                        if ui.selectable_label(on, format!("{} — {}", b.name, l("Built-in"))).clicked() { choose = Some(PickRow::Overlay(b)); }
                     }
                     for (stem, name, err) in &scripts {
+                        if !hit(name) && !hit(stem) { continue; }
+                        shown += 1;
                         let on = match mode {
                             IndPick::Main => cur_main.as_deref() == Some(stem),
                             IndPick::Overlay => cur_ov.iter().any(|s| s == stem),
@@ -180,16 +214,25 @@ impl Chart {
                         let r = match err { Some(e) => r.on_hover_text(e.as_str()), None => r.on_hover_text(stem.as_str()) };
                         if r.clicked() || r.double_clicked() { choose = Some(PickRow::Script(stem.clone())); }
                     }
+                    if shown == 0 { ui.label(RichText::new(t("main.ind.none")).font(prop(12.0)).color(mu())); }
                 });
             });
             if let Some(row) = choose {
                 match mode {
-                    IndPick::Main => if let PickRow::Script(stem) = row { self.set_main_ind(&stem); self.ind_pick = None; },
-                    IndPick::Overlay => if let PickRow::Script(stem) = row { self.toggle_overlay(&stem); },
+                    // a built-in overlay toggles in place; a script takes the main slot
+                    IndPick::Main | IndPick::Overlay => match row {
+                        PickRow::Overlay(b) => { let on = self.overlay_on(b.switch); self.set_overlay(b.switch, !on); }
+                        PickRow::Script(stem) => {
+                            if matches!(mode, IndPick::Main) { self.set_main_ind(&stem); self.ind_pick = None; }
+                            else { self.toggle_overlay(&stem); }
+                        }
+                        PickRow::Builtin(_) => {}
+                    },
                     IndPick::Pane(id) => { self.set_pane_ind(id, row); self.ind_pick = None; }
                 }
+                if self.ind_pick.is_none() { self.ind_search.clear(); }
             }
-            if !open { self.ind_pick = None; }
+            if !open { self.ind_pick = None; self.ind_search.clear(); }
         }
 
         if let Some(mut w) = self.ind_win.take() {
@@ -224,6 +267,9 @@ impl Chart {
 
     /// 选择副图指标: opens the picker for a sub-pane (T1_PANE=2 screenshots).
     pub(crate) fn open_pane_pick(&mut self, id: usize) { self.ind_pick = Some(IndPick::Pane(id)); }
+
+    /// 主图指标: opens the picker for the main chart, or its temporary overlays (T1_IND screenshots).
+    pub(crate) fn open_main_pick(&mut self, overlay: bool) { self.ind_pick = Some(if overlay { IndPick::Overlay } else { IndPick::Main }); }
 
     /// 副图指标: the sub-pane's right-click menu. Same shape as the chart's, but every indicator command
     /// edits the pane under the pointer.
@@ -334,6 +380,8 @@ impl Chart {
         match row {
             PickRow::Script(stem) => self.show_script(&stem),
             PickRow::Builtin(p) => if let Some((_, on)) = self.panes.iter_mut().find(|(q, _)| *q == p) { *on = true; },
+            // the sub-pane picker offers no main-chart overlay
+            PickRow::Overlay(_) => {}
         }
     }
 
@@ -355,6 +403,8 @@ impl Chart {
         let to = match row {
             PickRow::Builtin(p) => p.key().to_string(),
             PickRow::Script(s) => format!("script:{s}"),
+            // the sub-pane picker offers no main-chart overlay
+            PickRow::Overlay(_) => from.clone(),
         };
         match self.pane_order.iter().position(|k| *k == from) {
             Some(i) => self.pane_order[i] = to,
@@ -374,47 +424,76 @@ impl Chart {
     }
 }
 
-/// The visible value range of every plot of one formula, so all its lines share one scale.
-fn value_range(o: &crate::script::Out, i0: usize, i1: usize) -> Option<(f64, f64)> {
+/// 查找指标: whether a picker row named `s` passes the filter; `q` is already trimmed and lowercased.
+fn ind_hit(q: &str, s: &str) -> bool { q.is_empty() || s.to_lowercase().contains(q) }
+
+/// The finite min and max of one line.
+fn bounds(vals: &[f64]) -> Option<(f64, f64)> {
     let (mut mn, mut mx) = (f64::INFINITY, f64::NEG_INFINITY);
-    for pl in &o.plots {
-        for v in pl.vals.get(i0..=i1).unwrap_or_default().iter().filter(|v| v.is_finite()) {
-            mn = mn.min(*v);
-            mx = mx.max(*v);
+    for v in vals.iter().filter(|v| v.is_finite()) { mn = mn.min(*v); mx = mx.max(*v); }
+    (mn.is_finite() && mx.is_finite()).then_some((mn, mx))
+}
+
+/// How far one line travels.
+fn span(vals: &[f64]) -> f64 { bounds(vals).map_or(0.0, |(l, h)| h - l) }
+
+/// Where a formula's own units sit on the price axis: `close = a*value + b`, fitted over the loaded
+/// history. A price percentile is exactly a straight function of the close, so every point lands on
+/// its bar's close and the 0/100 guide lines mark the cheapest and dearest close of the window the
+/// formula uses. `None` for a formula already in prices (MA, BOLL) or one unrelated to them (MACD):
+/// those keep their own values on the price axis, as Tongdaxin does.
+fn close_fit(o: &crate::script::Out, bars: &[Bar]) -> Option<(f64, f64)> {
+    // the line that moves: a percentile formula's 0/100 guide lines are constant
+    let pl = o.plots.iter().filter(|p| !p.nodraw).max_by(|a, b| span(&a.vals).total_cmp(&span(&b.vals)))?;
+    let n = pl.vals.len().min(bars.len());
+    let (mut m, mut sx, mut sy, mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut pmin, mut pmax) = (f64::INFINITY, f64::NEG_INFINITY);
+    for i in 0..n {
+        let (v, c) = (pl.vals[i], bars[i].c);
+        if v.is_finite() && c.is_finite() {
+            m += 1.0; sx += v; sy += c; sxx += v * v; sxy += v * c; syy += c * c;
+            pmin = pmin.min(c); pmax = pmax.max(c);
         }
     }
-    (mn.is_finite() && mx.is_finite()).then_some((mn, mx))
+    if m < 3.0 { return None; }
+    let (mx, my) = (sx / m, sy / m);
+    let (vx, vy, cv) = (sxx / m - mx * mx, syy / m - my * my, sxy / m - mx * my);
+    // the line must be a straight function of the close, not merely correlated with it
+    if !(vx > 0.0 && vy > 0.0 && cv * cv > 0.99 * vx * vy) { return None; }
+    // most of its values already live where the closes do: it speaks prices, leave it alone
+    let (vmin, vmax) = bounds(&pl.vals)?;
+    if (vmax.min(pmax) - vmin.max(pmin)) / (vmax - vmin) > 0.5 { return None; }
+    let a = cv / vx;
+    Some((a, my - a * mx))
 }
 
 /// One script over the candles: every plot, its value at the hovered bar in the legend, and (an
 /// overlay formula's) drawings.
 fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Color32)>, bar_w: f32, hi_idx: usize) {
     if o.err.is_some() { return; }
-    let Cx { i0, i1, main_plot, fr, ps, painter, lo, hi, .. } = *cx;
-    let (plo, phi) = (lo.min(hi), lo.max(hi));
+    let Cx { i0, i1, bars, main_plot, fr, ps, painter, .. } = *cx;
     let y = |v: f64| ps.y(v);
-    // a sub-pane formula has its own units: fit the whole formula to the visible price range, one
-    // scale for every plot, so constant guide lines (0/20/50/80/100) stay apart
-    let fit = if o.overlay { None } else { value_range(o, i0, i1) };
+    // a formula in its own units (a 0-100 price percentile) is laid on the closes it was computed
+    // from; one already in prices (MA, BOLL) draws as it is
+    let fit = close_fit(o, bars);
     for (k, pl) in o.plots.iter().enumerate() {
         let col = pl.color.as_deref().and_then(pane::script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
-        let py = |v: f64| match fit {
-            Some((mn, mx)) if mx > mn => y(plo + (v - mn) / (mx - mn) * (phi - plo)),
-            Some(_) => y((plo + phi) / 2.0),
-            None => y(v),
-        };
+        let py = |v: f64| y(match fit { Some((a, b)) => a * v + b, None => v });
         let clip = painter.with_clip_rect(main_plot);
-        let mut pts: Vec<Pos2> = vec![];
-        let flush = |pts: &mut Vec<Pos2>| {
-            if pts.len() > 1 { clip.add(egui::Shape::line(std::mem::take(pts), Stroke::new(1.2, col))); } else { pts.clear(); }
-        };
-        for i in i0..=i1 {
-            match pl.vals.get(i).copied().filter(|v| v.is_finite()) {
-                Some(v) => pts.push(pos2(fr.x(i as f32), py(v))),
-                None => flush(&mut pts),
+        // NODRAW: no line, but its legend entry below still shows
+        if !pl.nodraw {
+            let mut pts: Vec<Pos2> = vec![];
+            let flush = |pts: &mut Vec<Pos2>| {
+                if pts.len() > 1 { clip.add(egui::Shape::line(std::mem::take(pts), Stroke::new(1.2, col))); } else { pts.clear(); }
+            };
+            for i in i0..=i1 {
+                match pl.vals.get(i).copied().filter(|v| v.is_finite()) {
+                    Some(v) => pts.push(pos2(fr.x(i as f32), py(v))),
+                    None => flush(&mut pts),
+                }
             }
+            flush(&mut pts);
         }
-        flush(&mut pts);
         // the legend follows the crosshair; off a bar it shows the newest value
         let shown = pl.vals.get(hi_idx).copied().filter(|v| v.is_finite())
             .or_else(|| pl.vals.get(i0..=i1).unwrap_or_default().iter().rev().copied().find(|v| v.is_finite()));
@@ -431,19 +510,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn guide_lines_share_one_scale_and_stay_apart() {
-        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, vals: vec![v; 3] };
-        // 价格百分位: five constant lines plus the percentile itself
+    fn a_percentile_formula_lands_on_the_close_prices() {
+        // closes 100..=200; the formula plots the percentile of each close plus the 0/100 guide lines
+        let bars: Vec<Bar> = (0..=100).map(|i| Bar { c: 100.0 + i as f64, ..Default::default() }).collect();
+        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, nodraw: false, vals: vec![v; 101] };
+        let pct = |c: f64| (c - 100.0) / 100.0 * 100.0;
         let o = crate::script::Out {
-            name: "pct".into(), plots: vec![plot(100.0), plot(80.0), plot(50.0), plot(20.0), plot(0.0), plot(37.5)],
-            shapes: vec![], overlay: false, err: None,
+            name: "pct".into(),
+            plots: vec![plot(0.0), plot(100.0), crate::script::Plot { vals: bars.iter().map(|b| pct(b.c)).collect(), ..plot(0.0) }],
+            shapes: vec![], overlay: true, err: None,
         };
-        // one scale over the whole formula, not per plot: the constants keep their order
-        assert_eq!(value_range(&o, 0, 2), Some((0.0, 100.0)));
-        // a plot without visible values does not drag the scale
-        let empty = crate::script::Plot { title: String::new(), color: None, hist: false, vals: vec![f64::NAN; 3] };
-        let o = crate::script::Out { plots: vec![plot(10.0), empty], ..o };
-        assert_eq!(value_range(&o, 0, 2), Some((10.0, 10.0)));
+        let (a, b) = close_fit(&o, &bars).unwrap();
+        // its point at each bar, newest included, lands on that bar's close
+        for (i, bar) in bars.iter().enumerate() {
+            let price = a * o.plots[2].vals[i] + b;
+            assert!((price - bar.c).abs() < 1e-9, "bar {i}: {price} vs {}", bar.c);
+        }
+    }
+
+    #[test]
+    fn a_moving_average_is_not_stretched_onto_the_closes() {
+        // MA/BOLL already speak prices: their values live inside the closes' own range
+        let bars: Vec<Bar> = (0..=100usize).map(|i| Bar { c: 100.0 + i as f64, ..Default::default() }).collect();
+        let ma: Vec<f64> = (0..=100usize).map(|i| {
+            let w = &bars[i.saturating_sub(4)..=i];
+            w.iter().map(|b| b.c).sum::<f64>() / w.len() as f64
+        }).collect();
+        let plot = crate::script::Plot { title: "MA5".into(), color: None, hist: false, nodraw: false, vals: ma };
+        let o = crate::script::Out { name: "MA".into(), plots: vec![plot], shapes: vec![], overlay: true, err: None };
+        assert_eq!(close_fit(&o, &bars), None);
+    }
+
+    #[test]
+    fn the_picker_filter_matches_any_part_of_a_name() {
+        assert!(ind_hit("", "任意指标"));
+        assert!(ind_hit("概率", "技术指标概率占比"));
+        assert!(ind_hit("macd", "MACD超级长跑"));
+        assert!(!ind_hit("boll", "MACD超级长跑"));
+    }
+
+    #[test]
+    fn the_main_name_comes_from_the_slot_or_a_main_script() {
+        let mut c = Chart::default();
+        let out = |name: &str, overlay: bool| std::sync::Arc::new(crate::script::Out {
+            name: name.into(), plots: vec![], shapes: vec![], overlay, err: None,
+        });
+        c.main_out = Some(out("主图公式", false));
+        assert_eq!(c.main_name(), Some("主图公式"));
+        // a hidden slot leaves a {主图} script to name the main chart
+        c.main_out = None;
+        c.scripts = vec!["pane".into(), "over".into()];
+        c.script_out = vec![out("副图公式", false), out("叠加公式", true)];
+        assert_eq!(c.main_name(), Some("叠加公式"));
+        c.scripts.clear();
+        c.script_out.clear();
+        assert_eq!(c.main_name(), None);
     }
 
     #[test]
@@ -462,6 +583,18 @@ mod tests {
         assert!(c.main_ind.is_none() && !c.main_ind_on && c.overlay_tmp.is_empty());
         assert_eq!(c.scripts, vec!["pane".to_string()]);
         assert!(!c.ma && !c.vwap && !c.sr && !c.bb && !c.mark);
+    }
+
+    #[test]
+    fn a_builtin_key_toggles_its_overlay_and_a_stem_shows_a_formula() {
+        let mut c = Chart::default();
+        c.ma = false;
+        // the indicator lists' key for the built-in 均线
+        c.show_indicator("sys:MA");
+        assert!(c.ma);
+        // a formula of the same name is a script, not the built-in
+        c.show_indicator("MA");
+        assert!(c.main_ind.as_deref() == Some("MA") || c.scripts.iter().any(|s| s == "MA"));
     }
 
     #[test]
