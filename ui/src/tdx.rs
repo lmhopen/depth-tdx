@@ -27,9 +27,9 @@ pub enum Shape {
     Segment { c1: Vec<f64>, p1: Vec<f64>, c2: Vec<f64>, p2: Vec<f64>, expand: bool, color: Option<String> },
     /// POLYLINE(cond, price): connect the true bars
     Polyline { cond: Vec<f64>, at: Vec<f64>, color: Option<String> },
-    /// DRAWGBK(cond, c1, c2, ...) / DRAWGBK_DIV(cond, c1, c2, div, ...): the formula's own background over the
+    /// DRAWGBK(cond, c1, c2, ...) / DRAWGBK_DIV(cond, c1, c2, ...): the formula's own background over the
     /// visible area, a gradient from `top` to `bottom` (`across` = left to right, else top to bottom);
-    /// DRAWGBK_DIV's `div` splits it into that many segments along the gradient.
+    /// DRAWGBK's 4th argument asks for across when it is not 0, its 5th splits it into that many segments.
     Backdrop { cond: Vec<f64>, top: Option<String>, bottom: Option<String>, across: bool, div: f64 },
     /// DRAWSL(cond, price, slope, len, direct): a sloped line starting at the triggering bar
     Slope { cond: Vec<f64>, price: Vec<f64>, slope: Vec<f64>, len: Vec<f64>, direct: Vec<f64>, color: Option<String>, width: f64 },
@@ -64,7 +64,7 @@ pub struct Tdx { name: String, overlay: bool, params: Vec<Param>, stmts: Vec<Stm
 #[derive(Clone)]
 enum Stmt {
     Assign(String, Expr),
-    Plot { name: String, e: Expr, color: Option<String>, hist: bool, nodraw: bool },
+    Plot { name: String, e: Expr, color: Option<String>, hist: bool, nodraw: bool, style: crate::script::LineStyle },
     /// A drawing statement. `名称:STICKLINE(...)` also leaves the name bound (to a gap, as before), so a
     /// later `DRAWTEXT(名称, ...)` in the same formula keeps running instead of failing on an unknown name.
     Draw(String, Draw),
@@ -277,7 +277,7 @@ fn parse_params(body: &str) -> Result<Vec<Param>, String> {
 /// A parameter name is an identifier of the formula language (the lexer uppercases it).
 pub(crate) fn is_param_name(s: &str) -> bool {
     let mut c = s.chars();
-    c.next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '∮') && c.all(|c| c.is_alphanumeric() || c == '_' || c == '%' || c == '∮')
+    c.next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '∮') && c.all(|c| c.is_alphanumeric() || c == '_' || c == '%' || c == '％' || c == '∮')
 }
 
 // ---------------------------------------------------------------------- lexer
@@ -326,7 +326,8 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         }
         if ch.is_alphabetic() || ch == '_' || ch == '∮' {
             let s = i;
-            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_' || c[i] == '%' || c[i] == '∮') { i += 1; }
+            // 全角 `％` rides in copied names like 换手％; a name is just a label to the chart
+            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_' || c[i] == '%' || c[i] == '％' || c[i] == '∮') { i += 1; }
             out.push((Tok::Ident(c[s..i].iter().collect::<String>().to_uppercase()), line));
             continue;
         }
@@ -412,7 +413,7 @@ impl Parser {
                     if let EK::Call(f, args) = &e.k {
                         if let Some(d) = draw(f, args.clone(), m.color.clone(), m.linethick, line)? { return Ok(Stmt::Draw(name, d)); }
                     }
-                    Ok(Stmt::Plot { name, e, color: m.color, hist: m.hist, nodraw: m.nodraw })
+                    Ok(Stmt::Plot { name, e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style })
                 }
                 Tok::LP => {
                     let args = self.args()?;
@@ -421,7 +422,7 @@ impl Parser {
                     // a drawing function paints; any other call is a plotted line, e.g. IF(...)
                     match draw(&name, args.clone(), m.color.clone(), m.linethick, line)? {
                         Some(d) => Ok(Stmt::Draw(String::new(), d)),
-                        None => Ok(Stmt::Plot { name: String::new(), e: Expr { line, k: EK::Call(name, args) }, color: m.color, hist: m.hist, nodraw: m.nodraw }),
+                        None => Ok(Stmt::Plot { name: String::new(), e: Expr { line, k: EK::Call(name, args) }, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style }),
                     }
                 }
                 _ => Err(format!("expected ':' or ':=' after {name} (line {line})")),
@@ -430,12 +431,14 @@ impl Parser {
             let e = self.expr()?;
             let m = self.mods()?;
             self.eat(&Tok::Semi);
-            Ok(Stmt::Plot { name: String::new(), e, color: m.color, hist: m.hist, nodraw: m.nodraw })
+            Ok(Stmt::Plot { name: String::new(), e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style })
         }
     }
 
-    /// Drawing / line-style modifiers after a plot: COLORRED, COLORSTICK, LINETHICK2, NODRAW, DOTLINE, RGB(...).
+    /// Drawing / line-style modifiers after a plot: COLORRED, COLORSTICK, LINETHICK2, NODRAW, DOTLINE,
+    /// POINTDOT / CIRCLEDOT / CROSSDOT, RGB(...).
     fn mods(&mut self) -> Result<Mods, String> {
+        use crate::script::LineStyle;
         let mut m = Mods::default();
         loop {
             match self.peek().clone() {
@@ -444,6 +447,10 @@ impl Parser {
                     if let Some(c) = named_color(&s) { m.color = Some(c); }
                     else if s == "COLORSTICK" { m.hist = true; }
                     else if s == "NODRAW" { m.nodraw = true; }
+                    else if s == "DOTLINE" { m.style = LineStyle::DotLine; }
+                    else if s == "POINTDOT" { m.style = LineStyle::PointDot; }
+                    else if s == "CIRCLEDOT" { m.style = LineStyle::CircleDot; }
+                    else if s == "CROSSDOT" { m.style = LineStyle::CrossDot; }
                     else if let Some(hex) = s.strip_prefix("COLOR") { if let Some(c) = hex_color(hex) { m.color = Some(c); } }
                     else if let Some(hex) = s.strip_prefix("RGBX") { if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) { m.color = Some(format!("#{}", hex.to_lowercase())); } }
                     else if let Some(rest) = s.strip_prefix("LINETHICK") { if let Ok(n) = rest.parse::<f64>() { m.linethick = n; } }
@@ -587,10 +594,10 @@ impl Parser {
     }
 }
 
-struct Mods { color: Option<String>, hist: bool, nodraw: bool, linethick: f64 }
+struct Mods { color: Option<String>, hist: bool, nodraw: bool, linethick: f64, style: crate::script::LineStyle }
 
 impl Default for Mods {
-    fn default() -> Self { Self { color: None, hist: false, nodraw: false, linethick: 1.0 } }
+    fn default() -> Self { Self { color: None, hist: false, nodraw: false, linethick: 1.0, style: crate::script::LineStyle::Line } }
 }
 
 fn draw(name: &str, args: Vec<Expr>, color: Option<String>, linethick: f64, line: usize) -> Result<Option<Draw>, String> {
@@ -607,8 +614,9 @@ fn draw(name: &str, args: Vec<Expr>, color: Option<String>, linethick: f64, line
         "POLYLINE" | "PLOYLINE" => Draw::Polyline { cond: a(0)?, at: a(1)?, color },
         "DRAWTEXT_FIX" => Draw::FixedText { cond: a(0)?, x: a(1)?, y: a(2)?, align: a(3)?, text: a(4)?, color },
         "DRAWNUMBER_FIX" => Draw::FixedNumber { cond: a(0)?, x: a(1)?, y: a(2)?, align: a(3)?, num: a(4)?, color },
-        // DRAWGBK(COND,COLOR1,COLOR2,是否横向渐进,...): argument 4 picks the gradient's direction (0 across,
-        // 1 down); DRAWGBK_DIV adds the number of segments to split it into. A BMP name (argument 5) is ignored.
+        // DRAWGBK(COND,COLOR1,COLOR2,是否横向渐进,...): Tongdaxin's 4th argument runs the gradient across
+        // (left to right) when it is not 0, top to bottom when it is 0; the 5th counts the segments to split
+        // it into. A BMP name (argument 6) is ignored.
         "DRAWGBK" | "DRAWGBK_DIV" => Draw::Backdrop {
             cond: a(0)?, top: a(1)?, bottom: a(2)?, across: num(3, 0.0), div: num(4, 0.0),
         },
@@ -643,12 +651,12 @@ impl<'a> Ev<'a> {
             self.at = at;
             match s {
                 Stmt::Assign(name, e) => { let v = self.eval(e)?; self.vars.insert(name.clone(), v); }
-                Stmt::Plot { name, e, color, hist, nodraw } => {
+                Stmt::Plot { name, e, color, hist, nodraw, style } => {
                     let v = self.eval(e)?;
                     self.vars.insert(name.clone(), v);
                     if plots.len() >= 64 { return Err(format!("more than 64 plots (at {name})")); }
                     // NODRAW keeps its values for the legend, the drawing code skips the line itself
-                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw: *nodraw, vals: self.vec(v), order: at });
+                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw: *nodraw, style: *style, vals: self.vec(v), order: at });
                 }
                 Stmt::Draw(name, d) => {
                     if !name.is_empty() {
@@ -730,6 +738,8 @@ impl<'a> Ev<'a> {
             "SELLVOL" => b.iter().map(|x| x.sell).collect(),
             "CVD" => b.iter().map(|x| x.cvd).collect(),
             "OI" => b.iter().map(|x| x.oi.unwrap_or(f64::NAN)).collect(),
+            "LIQLONG" => b.iter().map(|x| x.liq_long).collect(),
+            "LIQSHORT" => b.iter().map(|x| x.liq_short).collect(),
             "FUNDING" => b.iter().map(|x| x.funding_h.unwrap_or(f64::NAN)).collect(),
             "YEAR" => b.iter().map(|x| civil_from_days(x.t / 86_400_000).0 as f64).collect(),
             "MONTH" => b.iter().map(|x| civil_from_days(x.t / 86_400_000).1 as f64).collect(),
@@ -739,10 +749,10 @@ impl<'a> Ev<'a> {
             "TOTALBARSCOUNT" => vec![self.n as f64; self.n],
             "CURRBARSCOUNT" => (0..self.n).map(|i| (self.n - i) as f64).collect(),
             "ISLASTBAR" => (0..self.n).map(|i| if i + 1 == self.n { 1.0 } else { 0.0 }).collect(),
-            // the date, the session and the standard system indicators all follow from the bars
+            // Tongdaxin's DATE is YYMMDD (the year minus 1900): formulas compare it with 900101..1301231
             "DATE" => b.iter().map(|x| {
                 let (y, m, d) = civil_from_days(x.t.div_euclid(86_400_000));
-                (y * 10000 + m as i64 * 100 + d as i64) as f64
+                ((y - 1900) * 10000 + m as i64 * 100 + d as i64) as f64
             }).collect(),
             // Monday is 1, as in Tongdaxin
             "WEEKDAY" => b.iter().map(|x| (x.t.div_euclid(86_400_000) + 3).rem_euclid(7) + 1).map(|x| x as f64).collect(),
@@ -1006,7 +1016,14 @@ impl<'a> Ev<'a> {
             "STRCAT" | "CON2STR" => self.series(vec![f64::NAN; n]),
             // a fixed date is meaningless on a live chart: keep the line as it is
             "REFDATE" => { need(2)?; self.series(self.vec(arg(0))) }
-            "SLOPE" => { need(2)?; let x = self.vec(arg(0)); self.series(slope(&x, self.num(arg(1)) as usize)) }
+            "SLOPE" => {
+                need(2)?;
+                let x = self.vec(arg(0));
+                self.series(match arg(1) {
+                    Val::Num(k) => slope(&x, k as usize),
+                    Val::Ser(_) => slope_var(&x, &self.vec(arg(1))),
+                })
+            }
             // the logic keywords as calls: Tongdaxin accepts both `A AND B` and `AND(A,B)`
             "AND" => { need(2)?; self.map2(arg(0), arg(1), |a, b| (a != 0.0 && b != 0.0) as u8 as f64) }
             "OR" => { need(2)?; self.map2(arg(0), arg(1), |a, b| (a != 0.0 || b != 0.0) as u8 as f64) }
@@ -1155,8 +1172,8 @@ impl<'a> Ev<'a> {
                 let b = self.color(bottom);
                 let ax = self.eval(across)?; let ax = self.num(ax);
                 let d = self.eval(div)?; let d = self.num(d);
-                // a colourless DRAWGBK has nothing to put behind the chart
-                if t.is_some() || b.is_some() { self.paint(Shape::Backdrop { cond: c, top: t, bottom: b, across: ax != 1.0, div: d }); }
+                // a colourless DRAWGBK has nothing to put behind the chart; 0 = top to bottom, any other = across
+                if t.is_some() || b.is_some() { self.paint(Shape::Backdrop { cond: c, top: t, bottom: b, across: ax != 0.0, div: d }); }
             }
             Draw::Ignore => {}
         }
@@ -1238,6 +1255,27 @@ fn slope(x: &[f64], n: usize) -> Vec<f64> {
         let den = c * sxx - sx * sx;
         if den == 0.0 { f64::NAN } else { (c * sxy - sx * sy) / den }
     }).collect()
+}
+
+/// `slope` with a period per bar (`SLOPE(X, BARSCOUNT(X)-1)`): the window grows with the history,
+/// so every bar from the second on gets its own slope.
+fn slope_var(x: &[f64], n: &[f64]) -> Vec<f64> {
+    let mut o = vec![f64::NAN; x.len()];
+    for i in 0..x.len() {
+        let k = n.get(i).copied().unwrap_or(f64::NAN);
+        if !k.is_finite() { continue; }
+        let k = (k.max(0.0) as usize).max(2);
+        if i + 1 < k { continue; }
+        let (mut sx, mut sy, mut sxx, mut sxy, mut c) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for (j, y) in x[i + 1 - k..=i].iter().enumerate() {
+            if !y.is_finite() { continue; }
+            let j = j as f64;
+            sx += j; sy += y; sxx += j * j; sxy += j * y; c += 1.0;
+        }
+        let den = c * sxx - sx * sx;
+        if den != 0.0 { o[i] = (c * sxy - sx * sy) / den; }
+    }
+    o
 }
 
 /// Bars in the current run of truth: 1, 2, 3, ... while `x` holds, 0 otherwise.
@@ -2056,6 +2094,29 @@ mod tests {
 
 
     #[test]
+    fn slope_takes_a_per_bar_period() {
+        // `SLOPE(C, BARSCOUNT(C)-1)` grows its window with the history: every bar after the first has
+        // a slope, not just the last two where a constant (last-bar) window happens to fit
+        let o = run("A:SLOPE(C,BARSCOUNT(C)-1);", 10);
+        assert_eq!(o.err, None);
+        let v = &o.plots[0].vals;
+        assert!(v[0].is_nan(), "one bar has no spread to fit a line through");
+        assert!(v[1..].iter().all(|x| x.is_finite()), "{v:?}");
+    }
+
+    #[test]
+    fn the_linear_regression_deviation_line_covers_every_bar() {
+        // the bundled 线性回归偏离 formula: N grows with the bars, so the deviation must exist on every
+        // bar after the first two (one bar has no slope, two have no sample deviation)
+        let src = "N:=BARSCOUNT(C)-1;\nOHLC4:=(O+H+L+C)/4;\nSL:=SLOPE(OHLC4,N);\nAVG:=MA(OHLC4,N);\nB:=(N+1)/2;\nREG:=AVG+(N-B)*SL;\nVSTD:=STD(OHLC4,N);\nDEV:(C-REG)/VSTD;";
+        let o = run(src, 40);
+        assert_eq!(o.err, None);
+        let v = &o.plots[0].vals;
+        assert_eq!(v.iter().filter(|x| x.is_nan()).count(), 2, "{v:?}");
+        assert!(v[2..].iter().all(|x| x.is_finite()), "{v:?}");
+    }
+
+    #[test]
     fn ma_takes_a_per_bar_period() {
         // `MA(C, BARSCOUNT(C))` averages everything so far: the running average, valid from the first bar
         let o = run("B:BARSCOUNT(C);\nA:MA(C,B);", 4);
@@ -2140,6 +2201,15 @@ B:A,COLORRED;", 6);
     }
 
     #[test]
+    fn a_full_width_percent_rides_in_a_plot_name() {
+        // copied formulas name a line 换手％: the full-width sign is part of the label, not an operator
+        let o = run("换手％: VOL/CAPITAL*100,COLORGREEN,NODRAW;", 8);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots[0].title, "换手％");
+        assert!(o.plots[0].nodraw);
+    }
+
+    #[test]
     fn a_bare_function_call_draws_a_line() {
         // Tongdaxin plots a bare call: IF(cond, value, DRAWNULL) is a two-colour line
         let o = run("PMA:MA(C,5),NODRAW;\nIF(PMA>REF(PMA,1),PMA,DRAWNULL),COLORRED;\nIF(PMA<REF(PMA,1),PMA,DRAWNULL),COLORGREEN;", 8);
@@ -2194,8 +2264,8 @@ P:CCI(14);", 40);
         for p in &o.plots {
             assert!(p.vals.iter().any(|v| v.is_finite()), "{} is still empty", p.title);
         }
-        // 40 one-minute bars from the epoch: 1970-01-01 was a Thursday, the period is 1 minute
-        assert_eq!(o.plots[6].vals[0], 19_700_101.0);
+        // 40 one-minute bars from the epoch: 1970-01-01 was a Thursday, DATE is YYMMDD (year - 1900)
+        assert_eq!(o.plots[6].vals[0], 70_0101.0);
         assert_eq!(o.plots[7].vals[0], 4.0);
         assert_eq!(o.plots[8].vals[0], 0.0);
         assert_eq!((o.plots[13].vals[0], o.plots[13].vals[39]), (1.0, 2.0));
@@ -2203,6 +2273,63 @@ P:CCI(14);", 40);
         assert!(o.plots[1].vals[39] > 99.0);
         assert!(o.plots[2].vals[39] > 80.0);
         assert!(o.plots[14].vals[39].is_finite(), "CCI(14) as a call");
+    }
+
+    #[test]
+    fn the_liquidation_heatmap_paints_bands_and_real_liquidations() {
+        // 加密独有的清算热力图：成本锚 + 杠杆清算带，强平数据点亮对应带
+        let mut b = bars(200);
+        for (i, x) in b.iter_mut().enumerate() {
+            x.liq_long = if i == 150 { 5_000.0 } else { 0.0 };
+            x.liq_short = if i == 160 { 4_000.0 } else { 0.0 };
+        }
+        let src = include_str!("../../assets/tdx_library/TDX技术_清算热力图.tdx");
+        let o = Tdx::parse(src, "x").unwrap().run(&b);
+        assert_eq!(o.err, None);
+        // ten leverage bands and two real-liquidation sticks
+        assert_eq!(o.shapes.len(), 12);
+        assert!(matches!(&o.shapes[0].shape, Shape::Band { .. }));
+        // the anchor is the volume-weighted average price: finite once its window fills
+        assert_eq!(o.plots[0].title, "锚");
+        assert!(o.plots[0].vals[150..].iter().all(|v| v.is_finite()));
+        // the 100x long band sits 1 % under the anchor
+        let Shape::Band { a, b, .. } = &o.shapes[0].shape else { panic!("a band") };
+        assert!((b[150] / a[150] - 0.99).abs() < 1e-9, "{} vs {}", b[150], a[150]);
+        // the real-liquidation sticks fire only on their bars
+        let Shape::Stick { cond, .. } = &o.shapes[10].shape else { panic!("a stick") };
+        assert_eq!((cond[150], cond[151], cond[160]), (1.0, 0.0, 0.0));
+        let Shape::Stick { cond, .. } = &o.shapes[11].shape else { panic!("a stick") };
+        assert_eq!((cond[160], cond[150]), (1.0, 0.0));
+    }
+
+    #[test]
+    fn date_uses_tongdaxins_seven_digits_so_date_guards_open() {
+        // 2026-12-09: DATE is 1261209, inside the 900101..1301231 window copied formulas guard with
+        // (超级龙脉太极 reads VAR1 from it; with an 8-digit DATE the guard closed, 乾A/坤A flattened and
+        // the green sticks vanished)
+        let day = 86_400_000i64;
+        let bars: Vec<Bar> = (0..10).map(|i| Bar { t: 1_796_774_400_000 + i * day, o: 100.0, h: 101.0, l: 99.0, c: 100.0, vol: 1.0, ..Default::default() }).collect();
+        let o = Tdx::parse("G:DATE;\nV1:=IF(DATE<1301231 AND DATE>900101,1,0);\nY:V1*10+40;", "x").unwrap().run(&bars);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots[0].vals[0], 1_261_209.0);
+        assert_eq!(o.plots[1].vals[0], 50.0);
+    }
+
+    #[test]
+    fn point_dot_and_friends_set_the_line_style() {
+        use crate::script::LineStyle::*;
+        // 龙潭股穴副图 asks for POINTDOT: without it the line came out solid
+        for (src, want) in [
+            ("A:MA(C,5),POINTDOT;", PointDot),
+            ("A:MA(C,5),DOTLINE;", DotLine),
+            ("A:MA(C,5),CIRCLEDOT;", CircleDot),
+            ("A:MA(C,5),CROSSDOT;", CrossDot),
+            ("A:MA(C,5),COLORWHITE;", Line),
+        ] {
+            let o = run(src, 10);
+            assert_eq!(o.err, None, "{src}");
+            assert!(o.plots[0].style == want, "{src}");
+        }
     }
 
     #[test]
@@ -2435,6 +2562,22 @@ B:A*2;", 6);
 
     /// The bundled Tongdaxin library: every formula parses and most of them draw on 50 bars.
     #[test]
+    fn the_oi_vs_price_formula_reads_the_open_interest_column() {
+        // 附加指标「OI对比价格」是 assets/indicators/oi_vs_price.ts 的通达信版：第二条线读 OI 列
+        let mut b = bars(40);
+        for (i, x) in b.iter_mut().enumerate() { x.oi = Some(1_000.0 + i as f64 * 10.0); }
+        let src = include_str!("../../assets/tdx_library/TDX技术_OI对比价格.tdx");
+        let o = Tdx::parse(src, "x").unwrap().run(&b);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 2);
+        assert_eq!((o.plots[0].title.as_str(), o.plots[1].title.as_str()), ("价格涨幅", "持仓涨幅"));
+        // 前 24 根没有参照点，与 JS 版一样留空
+        assert!(o.plots[0].vals[..24].iter().all(|v| v.is_nan()) && o.plots[1].vals[..24].iter().all(|v| v.is_nan()));
+        assert!((o.plots[0].vals[39] - (139.0 - 115.0) / 115.0 * 100.0).abs() < 1e-9);
+        assert!((o.plots[1].vals[39] - (1390.0 - 1150.0) / 1150.0 * 100.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn bundled_library_mostly_runs() {
         let b = bars(50);
         let mut ok = 0;
@@ -2455,7 +2598,7 @@ B:A*2;", 6);
         let Shape::Backdrop { cond, top, bottom, across, div } = &o.shapes[0].shape else { panic!("DRAWGBK is a backdrop") };
         assert!(cond.iter().all(|v| *v == 1.0));
         assert_eq!((top.as_deref(), bottom.as_deref()), (Some("#212f3a"), Some("#212f3a")));
-        assert!(*across && *div == 0.0, "argument 4 = 0 runs the gradient left to right");
+        assert!(!*across && *div == 0.0, "argument 4 = 0 runs the gradient top to bottom");
         // a background is no data value: it must not stretch the pane's scale
         let mut vals = vec![];
         o.shapes[0].shape.values(&mut vals);
@@ -2464,11 +2607,11 @@ B:A*2;", 6);
         let off = run("DRAWGBK(C>1000,RGB(1,2,3),RGB(1,2,3),0,0,0);", 6);
         let Shape::Backdrop { cond, .. } = &off.shapes[0].shape else { panic!("DRAWGBK is a backdrop") };
         assert!(cond.iter().all(|v| *v == 0.0));
-        // argument 4 = 1 runs it downwards; DRAWGBK_DIV's 5th argument counts the segments
+        // argument 4 != 0 runs it across; DRAWGBK_DIV's 5th argument counts the segments
         let o = run("DRAWGBK_DIV(C>0,RGB(255,0,0),RGB(0,255,0),1,2);", 6);
         let Shape::Backdrop { top, bottom, across, div, .. } = &o.shapes[0].shape else { panic!("DRAWGBK_DIV is a backdrop") };
         assert_eq!((top.as_deref(), bottom.as_deref()), (Some("#ff0000"), Some("#00ff00")));
-        assert!(!*across && *div == 2.0, "argument 4 = 1 runs it downwards, argument 5 counts the segments");
+        assert!(*across && *div == 2.0, "argument 4 != 0 runs it across, argument 5 counts the segments");
     }
 
     /// A drawing statement never becomes a plotted line: `名称:STICKLINE(...)` in the library used to be read

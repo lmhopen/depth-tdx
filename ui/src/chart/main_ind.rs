@@ -147,11 +147,11 @@ impl Chart {
 
     /// The main indicator and the temporary overlays, over the candles. A formula that normally draws in
     /// its own pane is fitted to the visible price range, so its line and the candles share one scale.
-    pub(super) fn main_overlays(&self, cx: &Cx, legend3: &mut Vec<(String, String, Color32)>, hi_idx: usize) {
+    pub(super) fn main_overlays(&mut self, cx: &Cx, legend3: &mut Vec<(String, String, Color32)>, hi_idx: usize) {
         let mut outs: Vec<&crate::script::Out> = vec![];
         if self.main_ind_on { if let Some(o) = &self.main_out { outs.push(o); } }
         outs.extend(self.overlay_out.iter().map(|o| &**o));
-        for o in outs { draw(cx, o, legend3, self.bar_w, hi_idx); }
+        for o in outs { draw(cx, o, legend3, self.bar_w, hi_idx, &mut self.line_hits); }
     }
 
     /// The dialogs of the 主图指标 / 副图指标 submenus (the picker list and the parameter window).
@@ -469,7 +469,7 @@ fn close_fit(o: &crate::script::Out, bars: &[Bar]) -> Option<(f64, f64)> {
 
 /// One script over the candles: every plot, its value at the hovered bar in the legend, and (an
 /// overlay formula's) drawings.
-fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Color32)>, bar_w: f32, hi_idx: usize) {
+fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Color32)>, bar_w: f32, hi_idx: usize, hits: &mut Vec<LineHit>) {
     if o.err.is_some() { return; }
     let Cx { i0, i1, bars, main_plot, fr, ps, painter, .. } = *cx;
     let y = |v: f64| ps.y(v);
@@ -491,22 +491,32 @@ fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Colo
         // NODRAW: no line, but its legend entry below still shows
         if !pl.nodraw {
             let mut pts: Vec<Pos2> = vec![];
-            let flush = |pts: &mut Vec<Pos2>| {
-                if pts.len() > 1 { clip.add(egui::Shape::line(std::mem::take(pts), Stroke::new(1.2, col))); } else { pts.clear(); }
+            let mut vals: Vec<f64> = vec![];
+            let mut segs: Vec<Vec<(Pos2, f64)>> = vec![];
+            let flush = |pts: &mut Vec<Pos2>, vals: &mut Vec<f64>, segs: &mut Vec<Vec<(Pos2, f64)>>| {
+                if pts.is_empty() { vals.clear(); return; }
+                if pts.len() > 1 { segs.push(pts.iter().copied().zip(vals.iter().copied()).collect()); }
+                pane::script_line(&clip, pts, col, pl.style);
+                pts.clear();
+                vals.clear();
             };
             for i in i0..=i1 {
                 match pl.vals.get(i).copied().filter(|v| v.is_finite()) {
-                    Some(v) => pts.push(pos2(fr.x(i as f32), py(v))),
-                    None => flush(&mut pts),
+                    Some(v) => { pts.push(pos2(fr.x(i as f32), py(v))); vals.push(v); }
+                    None => flush(&mut pts, &mut vals, &mut segs),
                 }
             }
-            flush(&mut pts);
+            flush(&mut pts, &mut vals, &mut segs);
+            if !segs.is_empty() {
+                hits.push(LineHit { key: (o.name.clone(), k), name: o.name.clone(), var: pl.title.clone(), col, segs });
+            }
         }
         // the legend follows the crosshair; off a bar it shows the newest value
         let shown = pl.vals.get(hi_idx).copied().filter(|v| v.is_finite())
             .or_else(|| pl.vals.get(i0..=i1).unwrap_or_default().iter().rev().copied().find(|v| v.is_finite()));
         if let Some(v) = shown {
-            legend3.push((if pl.title.is_empty() { o.name.clone() } else { pl.title.clone() }, fmt_big(v), col));
+            // no plot name: only the value, as a sub-pane's legend; the indicator's own name is the grey title
+            legend3.push((pl.title.clone(), fmt_big(v), col));
         }
     }
     // drawings belong to the price axis; a fitted sub-pane formula has no price coordinates
@@ -521,7 +531,7 @@ mod tests {
     fn a_percentile_formula_lands_on_the_close_prices() {
         // closes 100..=200; the formula plots the percentile of each close plus the 0/100 guide lines
         let bars: Vec<Bar> = (0..=100).map(|i| Bar { c: 100.0 + i as f64, ..Default::default() }).collect();
-        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, nodraw: false, vals: vec![v; 101], order: 0 };
+        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, nodraw: false, style: Default::default(), vals: vec![v; 101], order: 0 };
         let pct = |c: f64| (c - 100.0) / 100.0 * 100.0;
         let o = crate::script::Out {
             name: "pct".into(),
@@ -544,7 +554,7 @@ mod tests {
             let w = &bars[i.saturating_sub(4)..=i];
             w.iter().map(|b| b.c).sum::<f64>() / w.len() as f64
         }).collect();
-        let plot = crate::script::Plot { title: "MA5".into(), color: None, hist: false, nodraw: false, vals: ma, order: 0 };
+        let plot = crate::script::Plot { title: "MA5".into(), color: None, hist: false, nodraw: false, style: Default::default(), vals: ma, order: 0 };
         let o = crate::script::Out { name: "MA".into(), plots: vec![plot], shapes: vec![], overlay: true, err: None };
         assert_eq!(close_fit(&o, &bars), None);
     }

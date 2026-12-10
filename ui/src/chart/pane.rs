@@ -100,9 +100,14 @@ impl Chart {
                     .min_by(|a, b| (a - p.y).abs().total_cmp(&(b - p.y).abs())).unwrap_or(p.y)
             } else { p.y };
             painter.extend(egui::Shape::dashed_line(&[pos2(main.left(), py), pos2(main.right(), py)], cross, 4.0, 4.0));
-            let lab = Rect::from_min_size(pos2(main.right() + 1.0, py - 9.0), vec2(AXIS_W - 2.0, 18.0));
+            let v = ps.v(py);
+            // four decimals: the grid's step (dp 0 on a five-figure price) would round it to whole units
+            let txt = if f.base.is_some() { f.label(v) } else { crate::fmt_dp(v, 4) };
+            let g = painter.layout_no_wrap(txt, mono_m(11.5), Color32::WHITE);
+            // the tag grows leftward from the axis edge so four decimals never clip
+            let lab = Rect::from_min_size(pos2(main.right() + AXIS_W - g.size().x - 12.0, py - 9.0), vec2(g.size().x + 12.0, 18.0));
             painter.rect_filled(lab, 2, cross_bg());
-            painter.text(lab.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, f.label(ps.v(py)), mono_m(11.5), Color32::WHITE);
+            painter.galley(pos2(lab.left() + 6.0, py - g.size().y / 2.0), g, Color32::WHITE);
             // TradingView's "+": puts the crosshair price into the order panel
             if self.trading && live && !editing {
                 let pb = Rect::from_min_size(pos2(main.right() - 22.0, py - 9.0), vec2(20.0, 18.0));
@@ -134,7 +139,7 @@ impl Chart {
 
     #[allow(clippy::too_many_arguments)]
     /// Returns the value range the pane was drawn with (for the crosshair), None when it drew nothing.
-    pub(super) fn draw_pane(&self, painter: &egui::Painter, p: Pane, r: Rect, bars: &[Bar], i0: usize, i1: usize, fr: &Frame, hi: usize, prem: &[Prem], opt: &std::collections::BTreeMap<i64, depth::agg::OptStat>, (zoom, shift): (f32, f32)) -> Option<(f64, f64)> {
+    pub(super) fn draw_pane(&mut self, painter: &egui::Painter, p: Pane, r: Rect, bars: &[Bar], i0: usize, i1: usize, fr: &Frame, hi: usize, prem: &[Prem], opt: &std::collections::BTreeMap<i64, depth::agg::OptStat>, (zoom, shift): (f32, f32)) -> Option<(f64, f64)> {
         let (vis, hb) = (&bars[i0..=i1], &bars[hi]);
         // the top 18px hold the legend, so lines never run through it
         let inner = cpane::inner(r);
@@ -360,10 +365,21 @@ impl Chart {
                     } else if !pl.nodraw {
                         // a NaN breaks the line
                         let mut run: Vec<(usize, f64)> = vec![];
+                        let mut segs: Vec<Vec<(Pos2, f64)>> = vec![];
+                        let flush_seg = |run: &mut Vec<(usize, f64)>, segs: &mut Vec<Vec<(Pos2, f64)>>| {
+                            if run.is_empty() { return; }
+                            let pts: Vec<Pos2> = run.iter().map(|(j, v)| pos2(fr.x((i0 + j) as f32), y_of(*v, lo, hi, inner))).collect();
+                            if run.len() > 1 { segs.push(pts.iter().copied().zip(run.iter().map(|(_, v)| *v)).collect()); }
+                            script_line(painter, &pts, col, pl.style);
+                            run.clear();
+                        };
                         for (j, v) in pl.vals[i0..=i1].iter().enumerate() {
-                            if v.is_finite() { run.push((j, *v)); } else if !run.is_empty() { line(std::mem::take(&mut run), lo, hi, col, false); }
+                            if v.is_finite() { run.push((j, *v)); } else { flush_seg(&mut run, &mut segs); }
                         }
-                        line(run, lo, hi, col, false);
+                        flush_seg(&mut run, &mut segs);
+                        if !segs.is_empty() {
+                            self.line_hits.push(LineHit { key: (o.name.clone(), k), name: o.name.clone(), var: pl.title.clone(), col, segs });
+                        }
                     }
                     if let Some(v) = pl.vals.get(hov).filter(|v| v.is_finite()) {
                         let s = if pl.title.is_empty() { fmt_big(*v) } else { format!("{} {}", pl.title, fmt_big(*v)) };
@@ -419,9 +435,9 @@ impl Chart {
 /// pane's own range, or the price scale when the formula overlays the candles).
 #[allow(clippy::too_many_arguments)]
 /// DRAWGBK / DRAWGBK_DIV: a formula's own background. Tongdaxin fills the whole area while the condition holds,
-/// with a gradient from its first colour to its second (left to right, or top to bottom when the formula's 4th
-/// argument asks for that; `DRAWGBK_DIV` splits it into `div` segments along the way). Painted before everything
-/// else in the pane, so lines, candles and drawings stay on top of it.
+/// with a gradient from its first colour to its second (top to bottom, or left to right when the formula's 4th
+/// argument is not 0; a 5th argument splits it into that many segments). Painted before everything else in the
+/// pane, so lines, candles and drawings stay on top of it.
 pub(super) fn paint_backdrop(painter: &egui::Painter, o: &crate::script::Out, k: usize, last: usize, clip: Rect) {
     use crate::tdx::Shape;
     let Shape::Backdrop { cond, top, bottom, across, div } = &o.shapes[k].shape else { return };
@@ -468,6 +484,23 @@ pub(super) fn paint_backdrop(painter: &egui::Painter, o: &crate::script::Out, k:
     }
 }
 
+/// A formula line in the style its formula asked for (Tongdaxin's DOTLINE, POINTDOT, CIRCLEDOT and
+/// CROSSDOT): a dashed run, or a dot / ring / cross at every bar instead of a joined line.
+pub(super) fn script_line(p: &egui::Painter, pts: &[Pos2], col: Color32, style: crate::script::LineStyle) {
+    use crate::script::LineStyle::*;
+    if pts.is_empty() { return; }
+    match style {
+        Line => { if pts.len() > 1 { p.add(egui::Shape::line(pts.to_vec(), Stroke::new(1.2, col))); } }
+        DotLine => { if pts.len() > 1 { p.extend(egui::Shape::dashed_line(pts, Stroke::new(1.0, col), 2.0, 3.0)); } }
+        PointDot => for q in pts { p.circle_filled(*q, 1.2, col); },
+        CircleDot => for q in pts { p.circle_stroke(*q, 2.0, Stroke::new(1.0, col)); },
+        CrossDot => for q in pts {
+            p.line_segment([*q + vec2(-2.0, -2.0), *q + vec2(2.0, 2.0)], Stroke::new(1.0, col));
+            p.line_segment([*q + vec2(-2.0, 2.0), *q + vec2(2.0, -2.0)], Stroke::new(1.0, col));
+        }
+    }
+}
+
 pub(super) fn draw_shape(painter: &egui::Painter, o: &crate::script::Out, k: usize, i0: usize, i1: usize, fr: &Frame, y: &dyn Fn(f64) -> f32, clip: Rect, bw: f32) {
     use crate::tdx::Shape;
     let p = painter.with_clip_rect(clip);
@@ -486,7 +519,9 @@ pub(super) fn draw_shape(painter: &egui::Painter, o: &crate::script::Out, k: usi
                 let (Some(a), Some(b)) = (at(p1, i), at(p2, i)) else { continue };
                 let (ya, yb) = (y(a), y(b));
                 let r = Rect::from_min_max(pos2(x(i) - w / 2.0, ya.min(yb)), pos2(x(i) + w / 2.0, ya.max(yb)));
-                if *empty { p.rect_stroke(r, 0, Stroke::new(1.0, c), egui::StrokeKind::Inside); } else { p.rect_filled(r, 0, c); }
+                // Tongdaxin's hollow stick is filled with the background and then outlined: it covers a
+                // solid stick drawn under it (探测底部 draws both at the same place)
+                if *empty { p.rect(r, 0, bg(), Stroke::new(1.0, c), egui::StrokeKind::Inside); } else { p.rect_filled(r, 0, c); }
             }
         }
         Shape::Band { cond, a, b, color, color2 } => {

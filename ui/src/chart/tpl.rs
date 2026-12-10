@@ -25,6 +25,18 @@ enum Act {
     Down(usize),
 }
 
+/// How many template names fit side by side in `avail` px: while more names follow the current one
+/// the fold pill (22 px + a gap) must still fit, so the overflow folds into its menu.
+fn fit_count(widths: &[f32], avail: f32, gap: f32) -> usize {
+    let mut left = avail;
+    for (i, w) in widths.iter().enumerate() {
+        let keep = if i + 1 < widths.len() { 22.0 + gap } else { 0.0 };
+        if w + gap > left - keep { return i; }
+        left -= w + gap;
+    }
+    widths.len()
+}
+
 impl Template {
     /// 组成内容: "主:三色K线  副:RSI  副:MACD". A script marked `{主图}` (or run by name from the command
     /// line) draws over the candles instead of taking a pane, so it fills the main slot: the template does
@@ -61,15 +73,40 @@ impl Chart {
                 self.tpl_name.clear();
                 self.tpl_win = true;
             }
-            egui::ScrollArea::horizontal().id_salt("tpl-bar").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (i, tp) in self.templates.iter().enumerate() {
-                        if kit::button(ui, &tp.name, kit::Look::Ghost, kit::H_SM, None, true).clicked() { pick = Some(i); }
+            // the template whose layout is on screen right now stays lit; swapping an indicator or
+            // changing the window count breaks the match, so no name lies about what is drawn
+            let active = self.active_template();
+            // as many names as fit the row, the rest fold into one menu (like the intervals past the
+            // quick ones); a name's width depends on its text, so measure each before placing it
+            let gap = ui.spacing().item_spacing.x;
+            let widths: Vec<f32> = self.templates.iter().map(|tp| ui.painter().layout_no_wrap(tp.name.clone(), prop_m(12.5), fg()).size().x + 20.0).collect();
+            let fold = fit_count(&widths, ui.available_width(), gap);
+            for (i, tp) in self.templates.iter().enumerate().take(fold) {
+                let look = if Some(i) == active { kit::Look::GhostOn } else { kit::Look::Ghost };
+                if kit::button(ui, &tp.name, look, kit::H_SM, None, true).clicked() { pick = Some(i); }
+            }
+            if fold < self.templates.len() {
+                let more = super::chrome::pill(ui, "", false);
+                super::chrome::chevron_down(ui.painter(), more.rect.center(), theme::mu());
+                egui::Popup::menu(&more).show(|ui| {
+                    super::chrome::menu_rows(ui, 160.0);
+                    for (i, tp) in self.templates.iter().enumerate().skip(fold) {
+                        if super::chrome::menu_row(ui, Some(i) == active, &tp.name, None).clicked() { pick = Some(i); ui.close(); }
                     }
                 });
-            });
+            }
         });
         if let Some(i) = pick { self.apply_template(i); }
+    }
+
+    /// 当前模板: the first template whose saved layout is exactly what is on screen. Another
+    /// indicator, another window count, another order or the main indicator switched off all break
+    /// the match, so a name only stays lit while it still describes the chart.
+    pub(crate) fn active_template(&self) -> Option<usize> {
+        self.templates.iter().position(|tp| {
+            tp.panes == self.panes && tp.scripts == self.scripts && tp.order == self.pane_order
+                && tp.main == self.main_ind && tp.main_on == self.main_ind_on
+        })
     }
 
     /// Shows the saved layout: window count, indicators and their order come back together.
@@ -102,6 +139,8 @@ impl Chart {
         } else {
             self.pane_order.clone()
         };
+        // keep the order the template just recorded: the name lights up as the current one at once
+        self.pane_order = order.clone();
         let tp = Template {
             name: name.clone(), panes: self.panes.clone(), scripts: self.scripts.clone(), order,
             main: self.main_ind.clone(), main_on: self.main_ind_on,
@@ -217,6 +256,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn template_names_fold_when_the_row_is_full() {
+        // 60 px names, 8 px gaps, and the fold pill takes 22 px plus its own gap: 68 + 68 + 8 + 22 = 166
+        assert_eq!(fit_count(&[60.0, 60.0, 60.0], 170.0, 8.0), 2);
+        assert_eq!(fit_count(&[60.0, 60.0, 60.0], 140.0, 8.0), 1);
+        // not even the first name fits
+        assert_eq!(fit_count(&[100.0, 60.0], 40.0, 8.0), 0);
+        // nothing to fold
+        assert_eq!(fit_count(&[], 0.0, 8.0), 0);
+    }
+
+    #[test]
     fn applying_a_template_puts_an_over_the_candles_formula_back_in_the_main_slot() {
         let Some((stem, ..)) = crate::script::tdx_list().into_iter().find(|s| s.3) else { return };
         let mut c = Chart::default();
@@ -244,6 +294,40 @@ mod tests {
         assert!(c.starts_with(&format!("{}:m", t("tpl.main"))), "{c}");
         assert!(c.contains(&format!("{}:no-such-script", t("tpl.sub"))), "{c}");
         let _ = name;
+    }
+
+    #[test]
+    fn the_template_on_screen_is_the_lit_one_until_the_layout_changes() {
+        let mut c = Chart::default();
+        c.panes = vec![(Pane::Vol, true), (Pane::Rsi, true)];
+        c.pane_order = vec!["chart.vol".into(), "chart.rsi".into()];
+        (c.main_ind, c.main_ind_on) = (Some("m".into()), true);
+        c.tpl_name = "组合1".into();
+        c.save_template();
+        c.tpl_name = "组合2".into();
+        c.save_template();
+        assert_eq!(c.active_template(), Some(0));
+        c.apply_template(0);
+        assert_eq!(c.active_template(), Some(0));
+        // another main indicator, another window, a reorder: no name stays lit
+        c.main_ind = Some("other".into());
+        assert_eq!(c.active_template(), None);
+        c.main_ind = Some("m".into());
+        c.panes.push((Pane::Macd, true));
+        assert_eq!(c.active_template(), None);
+        c.panes.pop();
+        assert_eq!(c.active_template(), Some(0));
+        c.pane_order.swap(0, 1);
+        assert_eq!(c.active_template(), None);
+    }
+
+    #[test]
+    fn saving_the_windows_on_screen_lights_the_new_name() {
+        let mut c = Chart::default();
+        c.panes = vec![(Pane::Vol, true)];
+        c.tpl_name = "新组合".into();
+        c.save_template();
+        assert_eq!(c.active_template(), Some(0));
     }
 
     #[test]

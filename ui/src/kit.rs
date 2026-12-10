@@ -14,9 +14,10 @@ pub const H_LG: f32 = 36.0;
 pub fn rad() -> u8 { radius() }
 
 /// Button looks: `Fill(c)` solid (buy / sell / accent), `Secondary` outlined, `Ghost` text only
-/// until hovered, `Danger` tinted red, `Link` accent text.
+/// until hovered, `GhostOn` a ghost that stays lit (the current template), `Danger` tinted red,
+/// `Link` accent text.
 #[derive(Clone, Copy, PartialEq)]
-pub enum Look { Fill(Color32), Secondary, Ghost, Danger, Link }
+pub enum Look { Fill(Color32), Secondary, Ghost, GhostOn, Danger, Link }
 
 /// A button of `look`, `h` high, `w` wide (None = fits its text, f32::INFINITY = all the width
 /// left). Disabled when the ui is disabled or `enabled` is false.
@@ -33,6 +34,8 @@ pub fn button(ui: &mut Ui, text: &str, look: Look, h: f32, w: Option<f32>, enabl
         Look::Fill(c) => (if down { c.gamma_multiply(0.85) } else { lerp(c, c.gamma_multiply(1.15), hv) }, Stroke::NONE, Color32::WHITE),
         Look::Secondary => (lerp(panel2(), hl(), hv), Stroke::new(1.0, lerp(line(), edge(), hv)), lerp(fg(), fg_strong(), hv)),
         Look::Ghost => (hl().gamma_multiply(0.7 * hv), Stroke::NONE, lerp(mu(), fg_strong(), hv)),
+        // lit at rest like a hovered ghost, a touch brighter under the pointer
+        Look::GhostOn => (hl().gamma_multiply(1.0 + 0.4 * hv), Stroke::NONE, fg_strong()),
         Look::Danger => (dn().gamma_multiply(0.14 + 0.08 * hv), Stroke::NONE, lerp(dn(), dn().gamma_multiply(1.25), hv)),
         Look::Link => (Color32::TRANSPARENT, Stroke::NONE, lerp(accent(), accent().gamma_multiply(1.2), hv)),
     };

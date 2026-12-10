@@ -39,27 +39,33 @@ impl Chart {
     /// horizontal line or a note, three for a channel, two otherwise); drag a handle to move that
     /// point or the body to move all of it; right-click opens the drawing's menu (color, style,
     /// alert, lock, delete) or, on the empty plot, the chart menu; Delete removes; Escape disarms.
+    /// `on_pane`: a sub-pane's own value scale, where a blank right-click keeps the indicator menu
+    /// and the menu itself is drawn once by the price plot's call.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn drawings_ui(&mut self, ui: &Ui, resp: &egui::Response, painter: &egui::Painter, bars: &[Bar], fr: &Frame, main: Rect, ps: PScale, base: &str) {
+    pub(super) fn drawings_ui(&mut self, ui: &Ui, resp: &egui::Response, painter: &egui::Painter, bars: &[Bar], fr: &Frame, main: Rect, ps: PScale, base: &str, on_pane: bool) {
         let ms = self.tf * 60_000;
         let plot = ps.r;
         let y = |v: f64| ps.y(v);
         let to_screen = |(t, p): (i64, f64)| pos2(fr.x(idx_of(bars, t, ms)), y(p));
         let to_point = |p: Pos2| (time_of(bars, fr.idx(p.x), ms), ps.v(p.y));
         let typing = ui.ctx().egui_wants_keyboard_input();
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) { self.tool = None; self.pending.clear(); }
-        if !typing { self.undo_redo(ui, base); }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) { self.tool = None; self.pending.clear(); self.pending_zone = None; }
+        // the undo history belongs to the price plot's list: a pane edit is not recorded
+        // shortcut: no undo for sub-pane drawings, add per-zone history if it is asked for
+        if !typing && !on_pane { self.undo_redo(ui, base); }
 
         let ptr = resp.hover_pos().filter(|p| plot.contains(*p));
         let (hidden, sound, equity, risk_pct) = (self.hide, self.alert_sound.clone(), self.equity, self.risk_pct);
         let list = self.drawings.entry(base.to_string()).or_default();
         let geom = charting::draw::Geom { to_screen: &to_screen, y: &y, main };
 
-        // editing: the part grabbed at drag start follows the pointer
-        if let (Some((i, part)), true) = (self.drag, resp.dragged()) {
-            if let Some(d) = list.get_mut(i) {
-                let delta = resp.drag_delta();
-                d.drag_part(part, |pt: (i64, f64)| to_point(to_screen(pt) + delta));
+        // editing: the part grabbed at drag start follows the pointer, only in the zone it was grabbed in
+        if let (Some((z, i, part)), true) = (self.drag.clone(), resp.dragged()) {
+            if z == base {
+                if let Some(d) = list.get_mut(i) {
+                    let delta = resp.drag_delta();
+                    d.drag_part(part, |pt: (i64, f64)| to_point(to_screen(pt) + delta));
+                }
             }
         }
 
@@ -67,26 +73,42 @@ impl Chart {
         let note_rect = |d: &Drawing, gl: &egui::Galley| charting::draw::note_rect(d, &geom, gl);
         // part under the pointer: a handle first, then the nearest line (or a box's inside); locked drawings only answer
         // right-clicks
-        let hot = ptr.filter(|_| self.tool.is_none() && !hidden).and_then(|p| charting::draw::hit(list, p, &geom, &|d| note_rect(d, &note(d))));
-        let hot = self.drag.or(hot);
+        let hit = ptr.filter(|_| self.tool.is_none() && !hidden).and_then(|p| charting::draw::hit(list, p, &geom, &|d| note_rect(d, &note(d))));
+        let dragging = self.drag.as_ref().filter(|d| d.0 == base).map(|d| (d.1, d.2));
+        let hot = dragging.or(hit);
 
         let click = resp.interact_pointer_pos().filter(|p| plot.contains(*p));
         if let (Some(tool), true, Some(p)) = (self.tool, resp.clicked(), click) {
+            // a tool whose first point sits on another scale starts over here
+            if self.pending_zone.as_deref() != Some(base) { self.pending.clear(); }
+            self.pending_zone = Some(base.to_string());
             self.pending.push(to_point(p));
             if self.pending.len() >= tool.points() {
                 let pts = std::mem::take(&mut self.pending);
+                self.pending_zone = None;
                 list.push(Drawing::placed(tool, &pts));
                 self.tool = None;
                 // a note is typed right away
-                if tool == Tool::Text { self.menu = Some((Menu::Drawing(list.len() - 1, true), p)); }
+                if tool == Tool::Text { self.menu = Some((Menu::Drawing(list.len() - 1, true), p, base.to_string())); }
             }
         } else if resp.secondary_clicked() {
-            if self.tool.is_some() { self.tool = None; self.pending.clear(); }
+            if self.tool.is_some() { self.tool = None; self.pending.clear(); self.pending_zone = None; }
             else if let Some(p) = click {
-                self.pane_menu = None;
-                self.menu = Some((match hot { Some((i, _)) => Menu::Drawing(i, false), None => Menu::Chart(to_point(p)) }, p));
+                match hot {
+                    // a drawing's menu: it may belong to a sub-pane, so the zone travels with it
+                    Some((i, _)) => {
+                        self.pane_menu = None;
+                        self.menu = Some((Menu::Drawing(i, false), p, base.to_string()));
+                    }
+                    // the empty price plot: the chart menu. On a sub-pane the blank menu stays the pane's
+                    None if !on_pane => {
+                        self.pane_menu = None;
+                        self.menu = Some((Menu::Chart(to_point(p)), p, base.to_string()));
+                    }
+                    None => {}
+                }
             }
-        } else if let (Some((i, part)), None, false) = (hot, self.drag, typing) {
+        } else if let Some((i, part)) = hot.filter(|_| self.drag.is_none() && !typing) {
             if part != LOCKED && ui.input(|x| x.key_pressed(egui::Key::Delete) || x.key_pressed(egui::Key::Backspace)) {
                 list.remove(i);
                 self.hot = None;
@@ -95,9 +117,13 @@ impl Chart {
             }
         }
 
-        self.drawing_menu(ui, resp, base, sound);
+        // one menu for the whole widget, drawn by the price plot's call
+        if !on_pane { self.drawing_menu(ui, resp, sound); }
         let list = self.drawings.entry(base.to_string()).or_default();
-        if hidden { self.hot = None; return; }
+        if hidden {
+            if self.hot.as_ref().is_some_and(|h| h.0 == base) { self.hot = None; }
+            return;
+        }
 
         let clip = painter.with_clip_rect(plot);
         let (fqty, fusd) = (|q: f64| fmt_qty_chart(q), |v: f64| fmt_usd_short(v));
@@ -131,19 +157,27 @@ impl Chart {
             Some(_) => { ui.ctx().set_cursor_icon(egui::CursorIcon::Move); if self.drag.is_none() && self.menu.is_none() { resp.clone().on_hover_text(t("draw.delete_tip")); } }
             None => {}
         }
-        self.hot = hot;
+        // only the zone the pointer is in (or the one being dragged) owns the hover: each call would
+        // otherwise clear the hit another zone has just found
+        if ptr.is_some() || dragging.is_some() {
+            self.hot = hot.map(|(i, part)| (base.to_string(), i, part));
+        } else if self.hot.as_ref().is_some_and(|h| h.0 == base) {
+            self.hot = None;
+        }
     }
 
     /// The right-click menu: a drawing's colour, style, alert, lock and delete, or (on the empty
     /// plot) an alert or line at the price, replay from there, view reset.
-    fn drawing_menu(&mut self, ui: &Ui, resp: &egui::Response, base: &str, sound: String) {
+    fn drawing_menu(&mut self, ui: &Ui, resp: &egui::Response, sound: String) {
         // 主图指标 commands wait until the menu's borrows end (they touch the whole chart)
         let mut ind_act: Option<&'static str> = None;
         // the current indicator (a {主图} script included), read before the menu borrows the chart
         let has_main = self.main_stem().is_some();
-        // the right-click menu (egui's menu popup, so the sound submenu does not close it)
-        if let Some((m, at)) = self.menu {
-            let list = self.drawings.entry(base.to_string()).or_default();
+        // the right-click menu (egui's menu popup, so the sound submenu does not close it); it carries
+        // the list it belongs to, the price plot or a sub-pane
+        if let Some((m, at, zone)) = self.menu.clone() {
+            let on_pane = zone.contains('|');
+            let list = self.drawings.entry(zone.clone()).or_default();
             let mut open = true;
             let mut del = false;
             egui::Popup::menu(resp).id(ui.id().with("chart_menu")).at_position(at).open_bool(&mut open)
@@ -173,7 +207,8 @@ impl Chart {
                                 }
                             });
                         }
-                        if d.alertable() {
+                        // an alert compares prices, so only the price plot's drawings offer it
+                        if !on_pane && d.alertable() {
                             menu_sep(ui);
                             let mut on = d.meta.is_some();
                             if ui.checkbox(&mut on, t("alert.on")).on_hover_text(t("alert.tip")).changed() { d.meta = on.then(|| sound.clone()); }
@@ -190,7 +225,7 @@ impl Chart {
                         menu_sep(ui);
                         ui.checkbox(&mut d.locked, t("draw.lock"));
                         if ui.button(t("draw.delete")).clicked() { del = true; ui.close(); }
-                        if focus { self.menu = Some((Menu::Drawing(i, false), at)); }
+                        if focus { self.menu = Some((Menu::Drawing(i, false), at, zone.clone())); }
                     }
                     Menu::Chart((ts, px)) => {
                         // 指标窗口个数: main chart + sub-panes
@@ -230,7 +265,7 @@ impl Chart {
                     }
                 }
             });
-            if del { if let Some((Menu::Drawing(i, _), _)) = self.menu { if i < list.len() { list.remove(i); } } }
+            if del { if let Some((Menu::Drawing(i, _), _, _)) = self.menu { if i < list.len() { list.remove(i); } } }
             if !open || del { self.menu = None; }
         }
         match ind_act {
@@ -250,16 +285,28 @@ impl Chart {
         self.hide = from.hide;
     }
 
+    /// The drawings zone of a sub-pane: the symbol plus the pane's kind (a script's name included),
+    /// so a line drawn on the RSI pane stays on the RSI pane when the layout changes.
+    pub(super) fn pane_zone(&self, base: &str, pn: Pane) -> String {
+        let k = match pn {
+            // by the indicator's name, so re-ordering the enabled scripts keeps the lines
+            Pane::Script(i) => format!("script:{}", self.script_out.get(i as usize).map_or("", |o| o.name.as_str())),
+            _ => pn.key().to_string(),
+        };
+        format!("{base}|{k}")
+    }
+
     /// Bases with an armed alert.
     pub fn alert_bases(&self) -> Vec<String> {
-        self.drawings.iter().filter(|(_, v)| v.iter().any(|d| d.meta.is_some())).map(|(b, _)| b.clone()).collect()
+        // a sub-pane's line is an indicator value, not a price: it never fires an alert
+        self.drawings.iter().filter(|(b, v)| !b.contains('|') && v.iter().any(|d| d.meta.is_some())).map(|(b, _)| b.clone()).collect()
     }
 
     /// Fires every armed alert whose line the price crossed since the last check (once: the alert
     /// disarms, the line stays). `px` holds the latest price per base.
     pub fn check_alerts(&mut self, px: &std::collections::HashMap<String, f64>) {
         let ts = depth::now_ms();
-        for (base, list) in self.drawings.iter_mut() {
+        for (base, list) in self.drawings.iter_mut().filter(|(b, _)| !b.contains('|')) {
             let Some(&p) = px.get(base) else { continue };
             let Some(prev) = self.alert_px.insert(base.clone(), p) else { continue };
             for d in list.iter_mut() {

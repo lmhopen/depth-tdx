@@ -144,7 +144,7 @@ impl Chart {
     }
 
     /// Tongdaxin formulas marked `{主图}`: their plots and drawings over the candles, on the price scale.
-    pub(super) fn script_overlay(&self, cx: &Cx, legend3: &mut Vec<(String, String, Color32)>, hi_idx: usize) {
+    pub(super) fn script_overlay(&mut self, cx: &Cx, legend3: &mut Vec<(String, String, Color32)>, hi_idx: usize) {
         let Cx { i0, i1, main_plot, fr, ps, painter, .. } = *cx;
         let y = |v: f64| ps.y(v);
         for o in self.script_out.iter().filter(|o| o.overlay) {
@@ -163,22 +163,32 @@ impl Chart {
                 if !pl.nodraw {
                     let clip = painter.with_clip_rect(main_plot);
                     let mut pts: Vec<Pos2> = vec![];
-                    let flush = |pts: &mut Vec<Pos2>| {
-                        if pts.len() > 1 { clip.add(egui::Shape::line(std::mem::take(pts), Stroke::new(1.2, col))); } else { pts.clear(); }
+                    let mut vals: Vec<f64> = vec![];
+                    let mut segs: Vec<Vec<(Pos2, f64)>> = vec![];
+                    let flush = |pts: &mut Vec<Pos2>, vals: &mut Vec<f64>, segs: &mut Vec<Vec<(Pos2, f64)>>| {
+                        if pts.is_empty() { vals.clear(); return; }
+                        if pts.len() > 1 { segs.push(pts.iter().copied().zip(vals.iter().copied()).collect()); }
+                        pane::script_line(&clip, pts, col, pl.style);
+                        pts.clear();
+                        vals.clear();
                     };
                     for i in i0..=i1 {
                         match pl.vals.get(i).copied().filter(|v| v.is_finite()) {
-                            Some(v) => pts.push(pos2(fr.x(i as f32), y(v))),
-                            None => flush(&mut pts),
+                            Some(v) => { pts.push(pos2(fr.x(i as f32), y(v))); vals.push(v); }
+                            None => flush(&mut pts, &mut vals, &mut segs),
                         }
                     }
-                    flush(&mut pts);
+                    flush(&mut pts, &mut vals, &mut segs);
+                    if !segs.is_empty() {
+                        self.line_hits.push(LineHit { key: (o.name.clone(), k), name: o.name.clone(), var: pl.title.clone(), col, segs });
+                    }
                 }
                 // the legend follows the crosshair; off a bar it shows the newest value
                 let shown = pl.vals.get(hi_idx).copied().filter(|v| v.is_finite())
                     .or_else(|| pl.vals.get(i0..=i1).unwrap_or_default().iter().rev().copied().find(|v| v.is_finite()));
                 if let Some(v) = shown {
-                    legend3.push((if pl.title.is_empty() { o.name.clone() } else { pl.title.clone() }, fmt_big(v), col));
+                    // no plot name: only the value, as a sub-pane's legend; the indicator's own name is the grey title
+                    legend3.push((pl.title.clone(), fmt_big(v), col));
                 }
             }
             flush(usize::MAX);
@@ -186,7 +196,7 @@ impl Chart {
     }
 
     /// Whale trades, likely algos and own fills.
-    pub(super) fn markers(&self, ui: &Ui, cx: &Cx, fp_text: bool, ba_rect: Option<Rect>) {
+    pub(super) fn markers(&self, ui: &Ui, cx: &Cx, fp_text: bool) {
         let Cx { a, market, smarket, bars, i0, i1, main_plot, fr, ps, resp, painter, .. } = *cx;
         let y = |v: f64| ps.y(v);
         // whale trades: one bubble per taker order (fills merged), area ~ USD size, at its own price
@@ -210,8 +220,8 @@ impl Chart {
         }
 
         // likely algos (engine pass every 5 s): an iceberg as a dotted level from its first fill with a
-        // small square at its start, every slicer clip as a small diamond at its own price; nothing
-        // over the bid/ask box (the names live in the hover)
+        // small square at its start, every slicer clip as a small diamond at its own price (the
+        // names live in the hover)
         if self.algos && !fp_text {
             let ms = self.tf * 60_000;
             // the last 30 min of detections; a running iceberg extends to the right edge, a finished one
@@ -230,7 +240,7 @@ impl Chart {
                 if x1 < main_plot.left() { continue; }
                 dashed(&clip, x0, x1, py, col);
                 let sq = Rect::from_center_size(pos2(x0, py), vec2(7.0, 7.0));
-                if !ba_rect.is_some_and(|b| b.intersects(sq)) { clip.rect(sq, 1, col, Stroke::new(1.0, bg()), egui::StrokeKind::Outside); }
+                clip.rect(sq, 1, col, Stroke::new(1.0, bg()), egui::StrokeKind::Outside);
                 if hp.is_some_and(|p| p.x >= x0 && p.x <= x1 && (p.y - py).abs() <= 4.0) {
                     tip = Some(format!("{:?} · {} @ {}\n{} {} · {} {} · {} {}", i.ex, t(if i.bid { "algo.ice_bid" } else { "algo.ice_ask" }), fmt_px(i.px),
                         t("algo.traded"), crate::fmt_qty(i.traded), t("algo.shown"), crate::fmt_qty(i.shown_max), i.fills, t("algo.fills")));
@@ -242,7 +252,6 @@ impl Chart {
                     let i = idx_of(&bars, ts, ms);
                     if i < i0 as f32 - 0.5 || i > i1 as f32 + 0.5 { continue; }
                     let p = pos2(fr.x(i), y(px * k(c.ex)));
-                    if ba_rect.is_some_and(|b| b.expand(3.0).contains(p)) { continue; }
                     clip.add(egui::Shape::convex_polygon(vec![p + vec2(0.0, -3.5), p + vec2(3.5, 0.0), p + vec2(0.0, 3.5), p + vec2(-3.5, 0.0)], col, Stroke::new(1.0, bg())));
                     if hp.is_some_and(|h| h.distance(p) <= 6.0) {
                         tip = Some(format!("{:?} · {}\n{} · {:.0}s · {} {}", c.ex, t(if c.buy { "algo.slicer_buy" } else { "algo.slicer_sell" }), crate::fmt_qty(c.qty), c.period_ms / 1e3, c.count, t("algo.clips")));
@@ -389,10 +398,10 @@ impl Chart {
 
     /// Last price with the bar-close countdown and the bid / ask box, then the mark price.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn last_price(&self, cx: &Cx, last_bar: &Bar, last_ly: f32, ba: Option<(f64, f64)>, ba_rect: Option<Rect>, mark: Option<f64>, mark_ax: Option<Rect>, legend3: &mut Vec<(String, String, Color32)>) {
+    pub(super) fn last_price(&self, cx: &Cx, last_bar: &Bar, last_ly: f32, mark: Option<f64>, mark_ax: Option<Rect>, legend3: &mut Vec<(String, String, Color32)>) {
         let Cx { live, main, ps, painter, .. } = *cx;
         let y = |v: f64| ps.y(v);
-        // last price: dashed line; axis tag with the bar-close countdown; bid/ask box beside it
+        // last price: dashed line; axis tag with the bar-close countdown
         let last = last_bar;
         let ly = last_ly;
         let lc = if last.c >= last.o { up() } else { dn() };
@@ -402,16 +411,6 @@ impl Chart {
         painter.text(pos2(lab.left() + 6.0, ly), Align2::LEFT_CENTER, fmt_px(last.c), mono_s(11.5), Color32::WHITE);
         let left_ms = last.t + self.tf * 60_000 - depth::now_ms();
         if live { painter.text(pos2(lab.left() + 6.0, ly + 15.0), Align2::LEFT_CENTER, countdown(left_ms), mono_m(10.5), Color32::from_white_alpha(210)); }
-        if let (Some((bid, ask)), Some(bx)) = (ba, ba_rect) {
-            let (ka, kb) = (t("tr.ask"), t("tr.bid"));
-            let w = bx.width();
-            for (i, (k, v, col)) in [(ka, ask, dn()), (kb, bid, up())].into_iter().enumerate() {
-                let r = Rect::from_min_size(pos2(bx.left(), bx.top() + i as f32 * 15.0), vec2(w, 15.0));
-                painter.rect_filled(r.shrink2(vec2(0.0, 0.5)), 2, col.linear_multiply(0.85));
-                painter.text(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, k, prop(10.0), Color32::WHITE);
-                painter.text(r.right_center() - vec2(5.0, 0.0), Align2::RIGHT_CENTER, fmt_px(v), mono(10.0), Color32::WHITE);
-            }
-        }
 
         // mark price: the charted venue's, or the OI-weighted mark across perp venues (USDT) on the aggregate
         if let Some(mk) = mark { legend3.push((t("chart.mark").into(), fmt_px(mk), purple())); }
@@ -424,12 +423,15 @@ impl Chart {
     }
 
     /// Legend rows above the plot: the hovered bar's OHLC, MAs and liquidations, overlay values.
-    pub(super) fn legend(&self, cx: &Cx, hi_idx: usize, mas: Vec<(Vec<Option<f64>>, MaLine)>, lmax: f64, legend3: Vec<(String, String, Color32)>) {
+    pub(super) fn legend(&self, cx: &Cx, hi_idx: usize, mas: Vec<(Vec<Option<f64>>, MaLine)>, _lmax: f64, legend3: Vec<(String, String, Color32)>) {
         let Cx { loading_tf, bars, main, painter, .. } = *cx;
         // legend: row 1 time + OHLC + change + range (labels muted, values colored), row 2 MAs
         let b = &bars[hi_idx];
         let chg = (b.c / b.o - 1.0) * 100.0;
-        let range = if b.l > 0.0 { (b.h / b.l - 1.0) * 100.0 } else { 0.0 };
+        // amplitude as Tongdaxin defines it, so a formula's (H-L)/REF(C,1)*100 matches this row;
+        // the first bar has no previous close and uses its open
+        let prev = if hi_idx > 0 { bars[hi_idx - 1].c } else { b.o };
+        let range = if prev > 0.0 { (b.h - b.l) / prev * 100.0 } else { 0.0 };
         let c = if b.c >= b.o { up() } else { dn() };
         // design: text-only rows, 12 medium, grey keys, colored tabular values, 14 px apart
         let kv = |x: f32, yy: f32, k: &str, v: String, col: Color32| -> f32 {
@@ -462,21 +464,21 @@ impl Chart {
         for (m, l) in &mas {
             lx = kv(lx, y2, &format!("{}({})", if l.ema { "EMA" } else { "MA" }, l.n), m[hi_idx].map(fmt_px).unwrap_or("-".into()), rgb(l.col));
         }
-        if lmax > 0.0 {
-            lx = kv(lx, y2, t("chart.liq"), format!("{} / {}", fmt_big(b.liq_long), fmt_big(b.liq_short)), dim());
-        }
         back(slot2, y2, lx);
-        // the overlay row moves up when there is no MA / liquidation row
-        let y3 = main.top() + if mas.is_empty() && lmax <= 0.0 { 33.0 } else { 52.0 };
+        // the overlay row moves up when there is no MA row
+        let y3 = main.top() + if mas.is_empty() { 33.0 } else { 52.0 };
         let slot3 = painter.add(egui::Shape::Noop);
         let mut lx = main.left() + 6.0;
-        // the main indicator's name comes first, the title a sub-pane shows, so it is identifiable too
+        // the main indicator's name comes first, grey like a sub-pane's title (the chart palette's
+        // muted is the Tongdaxin axis red)
         if let Some(name) = self.main_name() {
-            lx = painter.text(pos2(lx, y3), Align2::LEFT_CENTER, name, prop_m(12.0), mu()).right() + 12.0;
+            lx = painter.text(pos2(lx, y3), Align2::LEFT_CENTER, name, prop_m(12.0), super::theme::mu()).right() + 12.0;
         }
         for (k, v, col) in &legend3 {
             painter.circle_filled(pos2(lx + 3.0, y3), 3.0, *col);
-            lx = kv(lx + 10.0, y3, k, v.clone(), *col);
+            // the plot's name and its value in the line's own colour, as a sub-pane's legend does
+            let s = if k.is_empty() { v.clone() } else { format!("{k} {v}") };
+            lx = painter.text(pos2(lx + 10.0, y3), Align2::LEFT_CENTER, s, mono_m(12.0), *col).right() + 14.0;
         }
         back(slot3, y3, lx);
         if loading_tf {

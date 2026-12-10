@@ -217,18 +217,22 @@ pub struct Chart {
     /// last heatmap column time the walls were computed for, and the (bid, ask) walls shown
     #[serde(skip)] walls_at: (i64, Vec<(f64, f64)>, Vec<(f64, f64)>),
     #[serde(skip)] tool: Option<Tool>,
-    /// points placed so far of the drawing in progress
+    /// points placed so far of the drawing in progress, and the zone (price plot or sub-pane) its
+    /// first point was placed in: a click elsewhere starts over instead of joining two scales
     #[serde(skip)] pending: Vec<(i64, f64)>,
-    /// drawing part under the pointer last frame (index, 0 = point a, 1 = point b, 2 = whole), and
-    /// the one being dragged: a drag that starts on a drawing edits it instead of panning
-    #[serde(skip)] hot: Option<(usize, u8)>,
-    #[serde(skip)] drag: Option<(usize, u8)>,
+    #[serde(skip)] pending_zone: Option<String>,
+    /// drawing part under the pointer last frame (zone, index, 0 = point a, 1 = point b, 2 = whole),
+    /// and the one being dragged: a drag that starts on a drawing edits it instead of panning. The
+    /// zone is the symbol for the price plot, `symbol|pane…` for a sub-pane's own value scale.
+    #[serde(skip)] hot: Option<(String, usize, u8)>,
+    #[serde(skip)] drag: Option<(String, usize, u8)>,
     /// drawing edits: the last committed list (base, drawings), undo and redo stacks of earlier ones
     #[serde(skip)] committed: Option<(String, Vec<Drawing>)>,
     #[serde(skip)] undo: Vec<Vec<Drawing>>,
     #[serde(skip)] redo: Vec<Vec<Drawing>>,
-    /// open right-click menu and where it was opened
-    #[serde(skip)] menu: Option<(Menu, Pos2)>,
+    /// open right-click menu, where it was opened, and the list it belongs to (the symbol, or a
+    /// sub-pane's `symbol|pane…`)
+    #[serde(skip)] menu: Option<(Menu, Pos2, String)>,
     #[serde(skip)] replay: Option<Replay>,
     /// last price seen per base, to detect alert crossings
     #[serde(skip)] alert_px: std::collections::HashMap<String, f64>,
@@ -292,6 +296,9 @@ pub struct Chart {
     pane_order: Vec<String>,
     /// 指标窗口个数: the window count picked from the right-click menu, applied on the next frame
     #[serde(skip)] pane_count_req: Option<usize>,
+    /// 指标线悬停: the formula lines drawn this frame (hover tag, click to pin) and the pinned one
+    #[serde(skip)] line_hits: Vec<LineHit>,
+    #[serde(skip)] line_lock: Option<(String, usize)>,
     /// 恐慌 pane: the panic index at every minute of the loaded window, `(time ms, 0..100)`, and the
     /// bars it was computed from (bar count, last bar time) so it is redone only when a minute arrives
     #[serde(skip)] panic_line: Vec<(i64, f64)>,
@@ -314,9 +321,9 @@ impl Default for Chart {
     fn default() -> Self {
         Chart {
             tf: 1, src: None, heat: true, liqmap: false, liq: LiqCache::default(), view: charting::Chart::default(), reset_req: false, auto_req: false, bar_w: 7.0, cache: HeatCache::default(), walls_at: Default::default(),
-            drawings: Default::default(), tool: None, pending: vec![], hot: None, drag: None, committed: None, undo: vec![], redo: vec![], menu: None, replay: None, alert_px: Default::default(), fired: vec![], toast: None, multi: false, sym: String::new(), pick: false, pick_rect: Rect::NOTHING, line_hot: None, line_drag: None, pending_move: None, actions: vec![], confirm: true, trading: false, equity: None, amends: false, skin: false, risk_pct: 1.0, layout: "1".into(), layout_req: None, scripts: vec![], script_out: vec![], main_ind: None, main_ind_on: true, overlay_tmp: vec![], ind_params: Default::default(), main_out: None, overlay_out: vec![], ind_pick: None, ind_search: String::new(), ind_win: None, pane_menu: None, pane_list: vec![], pane_order: vec![], pane_count_req: None, panic_line: vec![], panic_key: (0, 0), fng_hist: vec![], templates: vec![], tpl_win: false, tpl_rename: None, tpl_sel: None, tpl_name: String::new(), ind: Ind::default(), hide: false, alert_sound: "depth:chime".into(), ma: false, mas: default_mas(), magnet: true, sr: true, walls: true, mark: true, breakouts: true, vwap: true, bb: false, fp: false, fp_style: 0, whales: false, fills_on: true, algos: true, whale_usd: 100_000.0, cone: false, poly: false, odds: vec![], mark_ex: None, style: 2, lines: vec![], wants_options: false, fills: vec![], base_unit: String::new(), scale: Scale::Linear,
+            drawings: Default::default(), tool: None, pending: vec![], pending_zone: None, hot: None, drag: None, committed: None, undo: vec![], redo: vec![], menu: None, replay: None, alert_px: Default::default(), fired: vec![], toast: None, multi: false, sym: String::new(), pick: false, pick_rect: Rect::NOTHING, line_hot: None, line_drag: None, pending_move: None, actions: vec![], confirm: true, trading: false, equity: None, amends: false, skin: false, risk_pct: 1.0, layout: "1".into(), layout_req: None, scripts: vec![], script_out: vec![], main_ind: None, main_ind_on: true, overlay_tmp: vec![], ind_params: Default::default(), main_out: None, overlay_out: vec![], ind_pick: None, ind_search: String::new(), ind_win: None, pane_menu: None, pane_list: vec![], pane_order: vec![], pane_count_req: None, panic_line: vec![], panic_key: (0, 0), fng_hist: vec![], templates: vec![], tpl_win: false, tpl_rename: None, tpl_sel: None, tpl_name: String::new(), ind: Ind::default(), hide: false, alert_sound: "depth:chime".into(), ma: false, mas: default_mas(), magnet: true, sr: true, walls: true, mark: true, breakouts: true, vwap: true, bb: false, fp: false, fp_style: 0, whales: false, fills_on: true, algos: true, whale_usd: 100_000.0, cone: false, poly: false, odds: vec![], mark_ex: None, style: 2, lines: vec![], wants_options: false, fills: vec![], base_unit: String::new(), scale: Scale::Linear,
             panes: vec![(Pane::Vol, true), (Pane::Cvd, true), (Pane::Oi, true), (Pane::Funding, false), (Pane::Basis, false), (Pane::Ls, false), (Pane::Premium, false), (Pane::Ofi, false), (Pane::BookFlow, false), (Pane::Rsi, false), (Pane::Macd, false), (Pane::Delta, false), (Pane::Iv, false), (Pane::Skew, false), (Pane::Fear, false)],
-            pane_h: vec![], pane_tops: vec![], pane_drag: None, pane_zoom: vec![], pane_shift: vec![], pane_zoom_drag: None, pane_pan: None, pane_rects: vec![],
+            pane_h: vec![], pane_tops: vec![], pane_drag: None, pane_zoom: vec![], pane_shift: vec![], pane_zoom_drag: None, pane_pan: None, pane_rects: vec![], line_hits: vec![], line_lock: None,
         }
     }
 }
@@ -349,18 +356,6 @@ pub fn resample(bars: &[Bar], tf: i64) -> Vec<Bar> {
 
 
 
-/// Best bid/ask for the price line: the venue's own book when one venue is charted; for the
-/// aggregated (index) chart, the tightest venue half-spread around the index (the same top the
-/// mid-aligned aggregated book shows). Display only.
-fn bid_ask(a: &Agg, src: Option<Exchange>, m: Market, index: f64) -> Option<(f64, f64)> {
-    let top = |v: &depth::agg::Venue| match (v.book.best_bid(), v.book.best_ask()) {
-        (Some(b), Some(k)) => Some((b.0, k.0)),
-        _ => v.bbo.map(|[b, _, k, _]| (b, k)),
-    }.filter(|(b, k)| *b > 0.0 && k > b);
-    if let Some(e) = src { return top(a.venues.get(&(e, m))?); }
-    let hs = a.venues.iter().filter(|((_, vm), _)| *vm == m).filter_map(|(_, v)| top(v)).map(|(b, k)| (k - b) / (k + b)).fold(f64::INFINITY, f64::min);
-    hs.is_finite().then(|| (index * (1.0 - hs), index * (1.0 + hs)))
-}
 
 /// Fractional bar index of time `t` (bars may have gaps; beyond either end extrapolate by `ms`).
 fn idx_of(bars: &[Bar], t: i64, ms: i64) -> f32 {
@@ -377,6 +372,18 @@ fn time_of(bars: &[Bar], x: f32, ms: i64) -> i64 {
 }
 
 
+
+/// 指标线悬停: one formula line drawn this frame, with the screen points its tag is hit-tested
+/// against and the identity a click pins.
+struct LineHit {
+    /// the indicator's name and the plot's index inside it
+    key: (String, usize),
+    name: String,
+    var: String,
+    col: Color32,
+    /// the visible bars' screen points and values, split where a NaN broke the line
+    segs: Vec<Vec<(Pos2, f64)>>,
+}
 
 /// One paint phase of `Chart::show`: the frame's data and the widget's geometry.
 struct Cx<'a> {
@@ -414,7 +421,7 @@ struct Ov<'a> {
     taken: Vec<Rect>,
     /// third legend row: each overlay's name, value and colour
     legend3: Vec<(String, String, Color32)>,
-    ba: Option<(f64, f64)>, ba_rect: Option<Rect>, mark: Option<f64>, mark_ax: Option<Rect>,
+    mark: Option<f64>, mark_ax: Option<Rect>,
     fp_text: bool, mas: Vec<(Vec<Option<f64>>, MaLine)>, lmax: f64,
     /// hovered bar (else the newest), the premium pane's lines, each pane's value range (for the crosshair)
     hi_idx: usize, prem: Vec<pane::Prem>, ranges: Vec<(Rect, Option<(f64, f64)>)>,
@@ -431,6 +438,8 @@ impl charting::Overlay for Ov<'_> {
             Z::Back => {
                 // the layers size bars from this frame's zoom; a released drag ends a drawing's move
                 self.ch.bar_w = f.axis.bar_w;
+                // 指标线悬停: this frame's lines are collected again as the panes paint
+                self.ch.line_hits.clear();
                 if f.response.drag_stopped() { self.ch.drag = None; }
                 let cx = self.d.cx(f, editing);
                 cx.painter.rect_filled(cx.rect, 0, panel());
@@ -445,21 +454,11 @@ impl charting::Overlay for Ov<'_> {
             Z::BelowCandles => {
                 let cx = self.d.cx(f, editing);
                 let (a, smarket, main) = (cx.a, cx.smarket, cx.main);
-                // label layout: the last-price axis tag and the bid/ask box are placed first; every other
-                // label moves up or down until it overlaps none of them (place())
+                // label layout: the last-price axis tag is placed first; every other label moves up or
+                // down until it overlaps none of them (place())
                 let last = cx.bars.last().unwrap();
                 let ly = cx.ps.y(last.c);
-                self.ba = if cx.live { bid_ask(a, self.ch.src, smarket, last.c) } else { None };
-                self.ba_rect = self.ba.map(|(bid, ask)| {
-                    let (ka, kb) = (t("tr.ask"), t("tr.bid"));
-                    let p = cx.painter;
-                    let lw = p.layout_no_wrap(ka.to_string(), prop(10.0), fg()).size().x.max(p.layout_no_wrap(kb.to_string(), prop(10.0), fg()).size().x);
-                    let vw = p.layout_no_wrap(fmt_px(ask.max(bid)), mono(10.0), fg()).size().x;
-                    let w = lw + vw + 16.0;
-                    Rect::from_min_size(pos2(main.right() - w - 4.0, ly - 15.0), vec2(w, 30.0))
-                });
                 self.taken = vec![Rect::from_min_size(pos2(main.right() + 2.0, ly - 10.0), vec2(AXIS_W - 4.0, 34.0))];
-                if let Some(r) = self.ba_rect { self.taken.push(r.expand(2.0)); }
                 // the tags that matter most are reserved before any context level: mark price, then the
                 // account's own position / order lines (drawn later, in their reserved slots)
                 self.mark = if self.ch.mark && smarket == Market::Perp && cx.live {
@@ -480,11 +479,11 @@ impl charting::Overlay for Ov<'_> {
                 (self.mas, self.lmax) = self.ch.studies(&cx, &mut self.legend3);
                 self.ch.script_overlay(&cx, &mut self.legend3, hi_idx);
                 self.ch.main_overlays(&cx, &mut self.legend3, hi_idx);
-                self.ch.markers(f.ui, &cx, self.fp_text, self.ba_rect);
+                self.ch.markers(f.ui, &cx, self.fp_text);
                 self.ch.account_lines(f.ui, &cx, &mut self.taken);
                 let last = cx.bars.last().unwrap();
-                self.ch.last_price(&cx, last, cx.ps.y(last.c), self.ba, self.ba_rect, self.mark, self.mark_ax, &mut self.legend3);
-                self.ch.drawings_ui(f.ui, f.response, &f.full, cx.bars, &f.axis, cx.main, f.scale, self.d.base);
+                self.ch.last_price(&cx, last, cx.ps.y(last.c), self.mark, self.mark_ax, &mut self.legend3);
+                self.ch.drawings_ui(f.ui, f.response, &f.full, cx.bars, &f.axis, cx.main, f.scale, self.d.base, false);
                 self.hi_idx = f.hover_i.unwrap_or(cx.bars.len() - 1);
                 self.prem = if self.panes.contains(&Pane::Premium) { pane::premium_lines(cx.a, cx.smarket, cx.vis, self.ch.tf * 60_000, self.hi_idx.checked_sub(cx.i0)) } else { vec![] };
                 // the widget's price labels skip what the app placed on the axis
@@ -497,6 +496,7 @@ impl charting::Overlay for Ov<'_> {
                 self.ch.axis_chrome(f.ui, &cx, self.auto);
                 self.ch.crosshair(f.ui, &cx, f, hover, self.hi_idx, &self.ranges);
                 self.ch.legend(&cx, self.hi_idx, std::mem::take(&mut self.mas), self.lmax, std::mem::take(&mut self.legend3));
+                self.ch.line_hover(&cx, f.response);
                 self.ch.paint_toast(f.ui, &cx);
                 self.replay_at = Some((cx.main_plot, *cx.fr, hover.map(|_| cx.bars[self.hi_idx].t)));
             }
@@ -520,6 +520,13 @@ impl charting::Overlay for Ov<'_> {
         let shift = self.ch.pane_shift.get(id as usize).copied().unwrap_or(0.0);
         p.range = self.ch.draw_pane(&p.painter, pn, p.rect, self.d.bars, p.i0, p.i1, &p.axis, self.hi_idx, &self.prem, &self.d.a.opt_min, (zoom, shift));
         self.ranges.push((p.rect, p.range));
+        // 画线工具 on the pane too: the same drawings on the pane's own value scale (its range is
+        // known only now), kept under their own zone so each indicator keeps its own lines
+        if let Some((lo, hi)) = p.range {
+            let zone = self.ch.pane_zone(self.d.base, pn);
+            let ps = PScale { lo, hi, log: false, r: charting::pane::inner(p.rect) };
+            self.ch.drawings_ui(p.ui, p.response, &p.painter, self.d.bars, &p.axis, p.rect, ps, &zone, true);
+        }
     }
 
     /// A drag that starts on an account line (hit-tested last frame) moves it, else one on a drawing edits it; not
@@ -542,12 +549,18 @@ impl charting::Overlay for Ov<'_> {
             ch.pane_zoom_drag = Some((i, pos.y, ch.pane_zoom.get(i).copied().unwrap_or(1.0)));
             return true;
         }
-        // a drag that starts in a sub-pane's body moves that pane's values vertically (the price plot stays)
-        if !on_axis && let Some(i) = ch.pane_rects.iter().position(|r| r.contains(pos)) {
-            ch.pane_pan = Some(i);
-        }
+        // a drawing hit last frame grabs the drag: in the price plot or in a sub-pane, each with its own zone
+        let pane = if on_axis { None } else { ch.pane_rects.iter().position(|r| r.contains(pos)) };
+        let zone = match pane.and_then(|i| self.panes.get(i)) {
+            Some(pn) => ch.pane_zone(self.d.base, *pn),
+            None => self.d.base.to_string(),
+        };
+        let grab = ch.hot.clone().filter(|h| h.0 == zone && h.2 != LOCKED);
+        // a drag that starts in a sub-pane's body moves that pane's values (the price plot stays),
+        // unless it grabbed a drawing there
+        if let Some(i) = pane.filter(|_| grab.is_none()) { ch.pane_pan = Some(i); }
         ch.line_drag = if on_axis || ch.tool.is_some() { None } else { ch.line_hot };
-        ch.drag = if on_axis || ch.line_drag.is_some() { None } else { ch.hot.filter(|h| h.1 != LOCKED) };
+        ch.drag = if on_axis || ch.line_drag.is_some() || grab.is_none() { None } else { grab };
         ch.line_drag.is_some() || ch.drag.is_some()
     }
 
@@ -556,6 +569,69 @@ impl charting::Overlay for Ov<'_> {
 }
 
 impl Chart {
+    /// 指标线悬停: the line nearest the pointer (within a few pixels), with the value at that point.
+    fn line_hit_at(&self, pos: Pos2) -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f32, f64)> = None;
+        for (i, h) in self.line_hits.iter().enumerate() {
+            for seg in &h.segs {
+                for w in seg.windows(2) {
+                    let (a, va) = w[0];
+                    let (b, vb) = w[1];
+                    let ab = b - a;
+                    let l2 = ab.length_sq();
+                    let t = if l2 <= f32::EPSILON { 0.0 } else { ((pos - a).dot(ab) / l2).clamp(0.0, 1.0) };
+                    let d = pos.distance(a + ab * t);
+                    if best.is_none_or(|(_, bd, _)| d < bd) { best = Some((i, d, va + (vb - va) * t as f64)); }
+                }
+                if let [(a, va)] = seg.as_slice() {
+                    let d = pos.distance(*a);
+                    if best.is_none_or(|(_, bd, _)| d < bd) { best = Some((i, d, *va)); }
+                }
+            }
+        }
+        best.filter(|(_, d, _)| *d <= 5.0).map(|(i, _, v)| (i, v))
+    }
+
+    /// 指标线悬停: a click pins the line under the pointer (an empty click unpins); a hover shows a
+    /// white tag with the indicator's name, the plot's name and the value at that point.
+    fn line_hover(&mut self, cx: &Cx, resp: &egui::Response) {
+        if resp.clicked() && self.tool.is_none() {
+            let pick = resp.interact_pointer_pos()
+                .and_then(|p| self.line_hit_at(p))
+                .map(|(i, _)| self.line_hits[i].key.clone());
+            self.line_lock = pick;
+        }
+        // the pinned line, redrawn thicker above the frame's own paint
+        if let Some(k) = &self.line_lock {
+            if let Some(h) = self.line_hits.iter().find(|h| &h.key == k) {
+                let p = cx.painter.with_clip_rect(cx.rect);
+                for seg in &h.segs {
+                    let pts: Vec<Pos2> = seg.iter().map(|x| x.0).collect();
+                    if pts.len() > 1 {
+                        p.add(egui::Shape::line(pts.clone(), Stroke::new(4.5, h.col.gamma_multiply(0.35))));
+                        p.add(egui::Shape::line(pts, Stroke::new(2.0, h.col)));
+                    }
+                }
+            }
+        }
+        let Some(pos) = resp.hover_pos() else { return };
+        let Some((i, v)) = self.line_hit_at(pos) else { return };
+        let h = &self.line_hits[i];
+        let head = if h.var.is_empty() || h.var == h.name { h.name.clone() } else { format!("{}  {}", h.name, h.var) };
+        let g1 = cx.painter.layout_no_wrap(head, prop_s(10.0), Color32::from_rgb(105, 105, 105));
+        let g2 = cx.painter.layout_no_wrap(fmt::fmt_big(v), mono_s(11.0), Color32::from_rgb(25, 25, 25));
+        let (w, hh) = (g1.size().x.max(g2.size().x) + 16.0, g1.size().y + g2.size().y + 11.0);
+        let mut at = pos + vec2(14.0, 14.0);
+        if at.x + w > cx.rect.right() - 4.0 { at.x = pos.x - w - 14.0; }
+        if at.y + hh > cx.rect.bottom() - 4.0 { at.y = pos.y - hh - 14.0; }
+        let r = Rect::from_min_size(at, vec2(w, hh));
+        let g1h = g1.size().y;
+        cx.painter.rect_filled(r, 3.0, Color32::from_rgb(248, 248, 248));
+        cx.painter.rect_stroke(r, 3.0, Stroke::new(1.0, Color32::from_rgb(160, 160, 160)), egui::StrokeKind::Outside);
+        cx.painter.galley(pos2(r.left() + 8.0, r.top() + 4.0), g1, Color32::from_rgb(105, 105, 105));
+        cx.painter.galley(pos2(r.left() + 8.0, r.top() + 4.0 + g1h), g2, Color32::from_rgb(25, 25, 25));
+    }
+
     /// Shows a custom indicator of the indicators folder on this chart (a pane, or over the candles when the
     /// formula says `{主图}`). One already shown is left as it is. A `{主图}` formula takes the main
     /// indicator's slot instead of a script entry, so 主图指标 and the templates see it as the main one.
@@ -713,7 +789,7 @@ impl Chart {
         let auto = w.y_range.is_none();
         let bar_ms = self.tf * 60_000;
         let mut ov = Ov { ch: self, d: Data { a, market, smarket, live, loading_tf, raw: &raw, bars: &bars, base }, panes: panes.clone(), auto, taken: vec![], legend3: vec![],
-            ba: None, ba_rect: None, mark: None, mark_ax: None, fp_text: false, mas: vec![], lmax: 0.0, hi_idx: bars.len() - 1, prem: vec![], ranges: vec![], tops: vec![], rects: vec![], replay_at: None };
+            mark: None, mark_ax: None, fp_text: false, mas: vec![], lmax: 0.0, hi_idx: bars.len() - 1, prem: vec![], ranges: vec![], tops: vec![], rects: vec![], replay_at: None };
         let r = w.show(ui, &charting::ChartData { candles: &candles, bar_ms, key: &key }, &mut ov);
         let replay_at = ov.replay_at.take();
         let (tops, rects) = (std::mem::take(&mut ov.tops), std::mem::take(&mut ov.rects));
@@ -945,6 +1021,22 @@ mod tests {
     fn btn(x: f32, y: f32, down: bool) -> egui::Event { egui::Event::PointerButton { pos: pos2(x, y), button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() } }
 
     #[test]
+    fn a_hover_tag_hits_the_line_under_the_pointer() {
+        let mut c = Chart::default();
+        c.line_hits.push(LineHit {
+            key: ("MA".into(), 0), name: "MA".into(), var: "MA5".into(), col: Color32::RED,
+            segs: vec![vec![(pos2(0.0, 0.0), 1.0), (pos2(10.0, 10.0), 2.0)]],
+        });
+        // on the segment: the tag names the line and its interpolated value
+        let (i, v) = c.line_hit_at(pos2(5.0, 5.0)).unwrap();
+        assert_eq!(i, 0);
+        assert!((v - 1.5).abs() < 1e-6, "{v}");
+        // a few pixels off still counts, far off does not
+        assert!(c.line_hit_at(pos2(5.0, 8.0)).is_some());
+        assert!(c.line_hit_at(pos2(5.0, 40.0)).is_none());
+    }
+
+    #[test]
     fn the_interval_pills_go_short_to_long() {
         let mins: Vec<i64> = TFS.iter().map(|t| t.0).collect();
         assert!(mins.windows(2).all(|w| w[0] < w[1]), "{mins:?}");
@@ -1123,10 +1215,43 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_draws_on_a_sub_pane_with_its_own_values() {
+        let (a, ctx) = (agg(), egui::Context::default());
+        theme::install(&ctx);
+        let mut ch = Chart { heat: false, ..Default::default() };
+        frames(&ctx, &mut ch, &a, vec![vec![]]);
+        // the first sub-pane (volume), whose box the chart recorded last frame
+        let r = ch.pane_rects[0];
+        let (x, y) = (r.center().x, r.center().y);
+        ch.tool = Some(Tool::HLine);
+        frames(&ctx, &mut ch, &a, vec![vec![mv(x, y)], vec![btn(x, y, true)], vec![btn(x, y, false)], vec![]]);
+        assert!(ch.tool.is_none(), "the click placed the point and disarmed the tool");
+        let zone = ch.pane_zone("BTC", Pane::Vol);
+        let list = ch.drawings.get(&zone).expect("the pane kept its own drawing");
+        assert_eq!(list.len(), 1);
+        // the level is the volume scale the hint showed, not a price
+        assert!((0.0..10.0).contains(&list[0].a.1), "{:?}", list[0].a);
+        assert!(ch.drawings.get("BTC").is_none_or(|l| l.is_empty()), "the price plot's list stayed empty");
+        // a right-click on the line edits that drawing, not the pane's indicator menu
+        let sec = egui::Event::PointerButton { pos: pos2(x, y), button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() };
+        let sec_up = egui::Event::PointerButton { pos: pos2(x, y), button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() };
+        frames(&ctx, &mut ch, &a, vec![vec![mv(x, y)], vec![sec], vec![sec_up], vec![]]);
+        assert!(ch.pane_menu.is_none(), "the pane menu did not give way to the drawing's");
+        assert!(matches!(ch.menu, Some((Menu::Drawing(0, _), _, ref z)) if *z == zone), "{:?}", ch.menu);
+        ch.menu = None;
+        // dragging the line moves its level: the pane's values and the view stay put
+        let before = ch.drawings[&zone][0].a.1;
+        frames(&ctx, &mut ch, &a, vec![vec![mv(x, y)], vec![btn(x, y, true)], vec![mv(x, y - 20.0)], vec![mv(x, y - 30.0)], vec![btn(x, y - 30.0, false)], vec![]]);
+        assert!(ch.drawings[&zone][0].a.1 > before, "the line moved up: {:?}", ch.drawings[&zone][0].a);
+        assert_eq!(ch.pane_shift.first().copied().unwrap_or(0.0), 0.0, "the pane's values did not pan");
+        assert_eq!(ch.view.view.right, 0.0, "the chart did not pan");
+    }
+
+    #[test]
     fn a_formula_background_paints_a_gradient_behind_the_pane() {
         let (a, ctx) = (agg(), egui::Context::default());
         let bars: Vec<Bar> = a.series[&(None, Market::Spot)].bars.iter().cloned().collect();
-        // DRAWGBK / DRAWGBK_DIV: two colours, top to bottom, `DIV` bands down the pane
+        // DRAWGBK / DRAWGBK_DIV: two colours, top to bottom by default, `DIV` bands along the way
         let out = |src: &str| crate::tdx::Tdx::parse(src, "x").unwrap().run(&bars);
         let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 100.0));
         let paint = |o: &crate::script::Out| {
@@ -1137,25 +1262,55 @@ mod tests {
         // the same colour twice is one flat fill, not a gradient
         let o = out("DRAWGBK(O>0,RGB(33,47,58),RGB(33,47,58),0);");
         assert!(paint(&o).is_empty(), "a flat colour is not a mesh");
-        // a real gradient, left to right by default: a red left edge to a blue right edge
+        // a real gradient, top to bottom by default: red at the top edge, blue at the bottom
         let meshes = paint(&out("DRAWGBK(O>0,RGB(255,0,0),RGB(0,0,255),0);"));
         assert_eq!(meshes.len(), 1);
         let m = &meshes[0];
         assert_eq!(m.vertices.len(), 4);
-        let edge = |x: f32| m.vertices.iter().filter(|v| v.pos.x == x).map(|v| v.color).collect::<Vec<_>>();
-        assert_eq!(edge(rect.left()), vec![Color32::from_rgb(255, 0, 0); 2], "the first colour starts the gradient");
-        assert_eq!(edge(rect.right()), vec![Color32::from_rgb(0, 0, 255); 2]);
+        let edge = |y: f32| m.vertices.iter().filter(|v| v.pos.y == y).map(|v| v.color).collect::<Vec<_>>();
+        assert_eq!(edge(rect.top()), vec![Color32::from_rgb(255, 0, 0); 2], "the first colour starts the gradient");
+        assert_eq!(edge(rect.bottom()), vec![Color32::from_rgb(0, 0, 255); 2]);
         assert_eq!(m.indices.len(), 6);
-        // argument 4 = 1 runs it downwards instead
-        let down = paint(&out("DRAWGBK(O>0,RGB(255,0,0),RGB(0,0,255),1);"));
-        let top: Vec<_> = down[0].vertices.iter().filter(|v| v.pos.y == rect.top()).map(|v| v.color).collect();
-        assert_eq!(top, vec![Color32::from_rgb(255, 0, 0); 2]);
+        // a 4th argument other than 0 runs it across instead: red left edge to blue right edge
+        let across = paint(&out("DRAWGBK(O>0,RGB(255,0,0),RGB(0,0,255),1);"));
+        let left: Vec<_> = across[0].vertices.iter().filter(|v| v.pos.x == rect.left()).map(|v| v.color).collect();
+        assert_eq!(left, vec![Color32::from_rgb(255, 0, 0); 2]);
         // DRAWGBK_DIV splits the gradient into as many segments
         assert_eq!(paint(&out("DRAWGBK_DIV(O>0,RGB(255,0,0),RGB(0,0,255),0,3);")).len(), 3);
         // the condition is read at the newest bar: off there, nothing goes behind the chart, even when it held
         // for most of the visible bars (a background is a state, not a per-bar mark)
         assert!(paint(&out("DRAWGBK(C<0,RGB(255,0,0),RGB(0,0,255),0);")).is_empty());
         assert!(paint(&out("DRAWGBK(CURRBARSCOUNT>5,RGB(255,0,0),RGB(0,0,255),0);")).is_empty());
+    }
+
+    #[test]
+    fn a_hollow_stick_fills_with_the_background_over_a_solid_one() {
+        let (a, ctx) = (agg(), egui::Context::default());
+        let bars: Vec<Bar> = a.series[&(None, Market::Spot)].bars.iter().cloned().collect();
+        // 探测底部 draws a solid stick and, where the trend turns, a hollow one at the same place
+        let o = crate::tdx::Tdx::parse("STICKLINE(1,1,2,4,0),COLORRED;\nSTICKLINE(1,1.5,2,4,1),COLORCYAN;", "x").unwrap().run(&bars);
+        let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 100.0));
+        let fr = Frame { first: 0.0, right_edge: (bars.len() - 1) as f32, bar_w: 10.0, plot: rect };
+        let y = |v: f64| 100.0 - v as f32 * 30.0;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for k in 0..o.shapes.len() { pane::draw_shape(ui.painter(), &o, k, 0, bars.len() - 1, &fr, &y, rect, 10.0); }
+        });
+        out.textures_delta.clear();
+        let rects: Vec<_> = out.shapes.into_iter().filter_map(|c| match c.shape { egui::Shape::Rect(r) => Some(r), _ => None }).collect();
+        // the hollow stick is background-filled and outlined in one shape, so the solid stick under it no longer shows
+        assert!(rects.iter().any(|r| r.fill == bg() && r.stroke.width > 0.0 && r.stroke.color == Color32::from_rgb(0x4d, 0xff, 0xff)), "{rects:?}");
+        assert!(rects.iter().any(|r| r.fill == Color32::from_rgb(0xff, 0x4d, 0x4d)), "{rects:?}");
+    }
+
+    #[test]
+    fn a_point_dot_line_paints_a_dot_at_each_bar() {
+        let ctx = egui::Context::default();
+        let pts = [pos2(10.0, 10.0), pos2(20.0, 20.0), pos2(30.0, 15.0)];
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| pane::script_line(ui.painter(), &pts, Color32::from_rgb(0xff, 0x4d, 0x4d), crate::script::LineStyle::PointDot));
+        out.textures_delta.clear();
+        // three dots, not a joined path
+        assert_eq!(out.shapes.iter().filter(|c| matches!(c.shape, egui::Shape::Circle(_))).count(), 3);
+        assert!(!out.shapes.iter().any(|c| matches!(c.shape, egui::Shape::Path(_))));
     }
 
     #[test]
