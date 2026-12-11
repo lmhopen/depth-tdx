@@ -58,6 +58,9 @@ pub(super) fn premium_lines(a: &Agg, market: Market, vis: &[Bar], ms: i64, hk: O
     out
 }
 
+/// COLORSTICK's own colours: above zero red, below cyan, whatever colour the formula wrote (Tongdaxin).
+pub(super) fn color_stick(v: f64) -> Color32 { if v > 0.0 { Color32::from_rgb(0xff, 0x4d, 0x4d) } else { Color32::from_rgb(0x4d, 0xff, 0xff) } }
+
 impl Chart {
     /// The axis separators and, in the corner under the price axis, the scale toggles: % and log (click again for
     /// linear) and "A" (auto-fit, lit while on).
@@ -344,7 +347,7 @@ impl Chart {
                 let (lo, hi) = fit(range(&seen, o.plots.iter().any(|p| p.hist)));
                 zero_line(lo, hi);
                 let zy = y_of(0.0, lo, hi, inner);
-                let bw = (self.bar_w * 0.7).max(1.0);
+                let bw = (self.bar_w * 0.5).max(1.0);
                 // Tongdaxin paints in statement order: a drawing goes in where the formula wrote it, so a
                 // STICKLINE above a line stays behind that line instead of covering it
                 let yv = |v: f64| y_of(v, lo, hi, inner);
@@ -359,8 +362,7 @@ impl Chart {
                     if !pl.nodraw && pl.hist {
                         for (j, v) in pl.vals[i0..=i1].iter().enumerate().filter(|(_, v)| v.is_finite() && **v != 0.0) {
                             let (x, yv) = (fr.x((i0 + j) as f32), y_of(*v, lo, hi, inner));
-                            let c = if pl.color.is_some() { col } else if *v > 0.0 { up() } else { dn() };
-                            painter.rect_filled(Rect::from_min_max(pos2(x - bw / 2.0, zy.min(yv)), pos2(x + bw / 2.0, zy.max(yv))), 0, c.linear_multiply(0.7));
+                            painter.rect_filled(Rect::from_min_max(pos2(x - bw / 2.0, zy.min(yv)), pos2(x + bw / 2.0, zy.max(yv))), 0, color_stick(*v));
                         }
                     } else if !pl.nodraw {
                         // a NaN breaks the line
@@ -383,7 +385,7 @@ impl Chart {
                     }
                     if let Some(v) = pl.vals.get(hov).filter(|v| v.is_finite()) {
                         let s = if pl.title.is_empty() { fmt_big(*v) } else { format!("{} {}", pl.title, fmt_big(*v)) };
-                        lx = label(s, if pl.hist && pl.color.is_none() { if *v >= 0.0 { up() } else { dn() } } else { col }, lx);
+                        lx = label(s, if pl.hist { color_stick(*v) } else { col }, lx);
                     }
                 }
                 flush(usize::MAX);
@@ -630,6 +632,14 @@ pub(super) fn draw_shape(painter: &egui::Painter, o: &crate::script::Out, k: usi
                     p.text(pos, if *align == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, crate::tdx::fmt_num(*v), prop(10.0), c);
                 }
             }
+        }
+        Shape::RectRel { x0, y0, x1, y1, color } => {
+            // per-mille of the pane; a zero-height rectangle still draws as a hair line
+            let at = |a: f64, b: f64| pos2(clip.left() + clip.width() * (a / 1000.0) as f32, clip.top() + clip.height() * (b / 1000.0) as f32);
+            let mut r = Rect::from_two_pos(at(*x0, *y0), at(*x1, *y1));
+            if r.width() < 1.0 { r = r.expand2(vec2(0.5, 0.0)); }
+            if r.height() < 1.0 { r = r.expand2(vec2(0.0, 0.5)); }
+            p.rect_filled(r, 0, col(color, k));
         }
     }
 }

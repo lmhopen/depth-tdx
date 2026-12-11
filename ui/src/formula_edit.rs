@@ -43,9 +43,59 @@ struct State {
     err: String,
     /// whether the formula editor shows a line-number gutter
     show_lines: bool,
+    /// code font size in the formula box; 0 means the default (a thread-local State starts empty)
+    font_size: f32,
+}
+
+impl State {
+    fn fs(&self) -> f32 { if self.font_size > 0.0 { self.font_size } else { 13.0 } }
 }
 
 thread_local! { static UI: std::cell::RefCell<State> = std::cell::RefCell::new(State::default()); }
+
+/// The formula box's colours on its white background.
+const CODE_BLACK: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
+const CODE_GREEN: Color32 = Color32::from_rgb(0x0a, 0x8a, 0x3c);
+const CODE_GREY: Color32 = Color32::from_rgb(0x8c, 0x8c, 0x8c);
+
+/// Tongdaxin colouring for the source: `{comments}` grey, built-in functions green, everything else
+/// (the formula's own names, numbers, punctuation) black. A built-in is an ASCII upper-case word
+/// followed by `(`; a user's variable is normally Chinese or carries a digit, so it stays black.
+fn code_job(src: &str, fs: f32) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let fmt = |color: Color32| TextFormat { font_id: mono(fs), color, ..Default::default() };
+    let mut job = LayoutJob::default();
+    let (mut from, mut cur, mut i) = (0usize, CODE_BLACK, 0usize);
+    while i < src.len() {
+        let ch = src[i..].chars().next().unwrap();
+        let (next, col) = if ch == '{' {
+            (src[i..].find('}').map_or(src.len(), |k| i + k + 1), CODE_GREY)
+        } else if ch == '\'' {
+            (src[i + 1..].find('\'').map_or(src.len(), |k| i + k + 2), CODE_BLACK)
+        } else if ch.is_alphanumeric() || ch == '_' || ch == '％' || ch == '￥' {
+            let mut j = i;
+            for c in src[i..].chars() {
+                if !(c.is_alphanumeric() || c == '_' || c == '％' || c == '￥') { break; }
+                j += c.len_utf8();
+            }
+            let w = &src[i..j];
+            let caps = w.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && w.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+            let call = caps && src[j..].trim_start().starts_with('(');
+            (j, if call { CODE_GREEN } else { CODE_BLACK })
+        } else {
+            (i + ch.len_utf8(), CODE_BLACK)
+        };
+        if col != cur {
+            job.append(&src[from..i], 0.0, fmt(cur));
+            from = i;
+            cur = col;
+        }
+        i = next;
+    }
+    job.append(&src[from..], 0.0, fmt(cur));
+    job
+}
 
 /// The table New starts with: four empty rows, like the Tongdaxin editor.
 fn blank_rows() -> Vec<ParamRow> { (0..4).map(|_| ParamRow::default()).collect() }
@@ -329,12 +379,27 @@ pub fn show(ctx: &egui::Context) {
             match s.tab {
                 Tab::Params => s.params_page(ui, pane_h),
                 Tab::Formula => {
+                    let fs = s.fs();
                     ui.horizontal(|ui| {
                         ui.add_space(16.0);
                         ui.label(RichText::new(l("Line numbers")).font(prop_m(12.0)).color(mu()));
                         kit::switch(ui, &mut s.show_lines);
                         ui.add_space(12.0);
-                        egui::Frame::new().fill(bg()).stroke(egui::Stroke::new(1.0, line())).corner_radius(4)
+                        ui.label(RichText::new(l("Font size")).font(prop_m(12.0)).color(mu()));
+                        if kit::button(ui, "-", kit::Look::Secondary, kit::H_SM, Some(22.0), true).clicked() {
+                            s.font_size = (fs - 1.0).max(10.0);
+                        }
+                        ui.label(RichText::new(format!("{fs:.0}")).font(mono(12.0)).color(fg_strong()));
+                        if kit::button(ui, "+", kit::Look::Secondary, kit::H_SM, Some(22.0), true).clicked() {
+                            s.font_size = (fs + 1.0).min(28.0);
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        // white code area with Tongdaxin colours: built-in functions green, the
+                        // formula's own names black, `{comments}` grey
+                        egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0, line())).corner_radius(4)
                             .inner_margin(egui::Margin::same(6)).show(ui, |ui| {
                             ui.set_width(828.0);
                             ui.set_height(pane_h - 12.0);
@@ -350,10 +415,21 @@ pub fn show(ctx: &egui::Context) {
                                 floating_allocated_width: 10.0,
                                 ..egui::style::ScrollStyle::thin()
                             };
+                            // the dark theme's white-on-dark values do not carry over to a white box
+                            let v = ui.visuals_mut();
+                            v.extreme_bg_color = Color32::WHITE;
+                            v.text_cursor.stroke.color = Color32::from_rgb(0x20, 0x20, 0x20);
+                            v.selection.bg_fill = Color32::from_rgb(0xbb, 0xd8, 0xff);
+                            v.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(0x20, 0x20, 0x20));
+                            let mut lay = |ui: &Ui, b: &dyn egui::TextBuffer, wrap: f32| {
+                                let mut j = code_job(b.as_str(), fs);
+                                j.wrap.max_width = wrap;
+                                ui.ctx().fonts_mut(|f| f.layout_job(j))
+                            };
                             egui::ScrollArea::vertical().id_salt("formula-source")
                                 .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
                                 .auto_shrink([false; 2]).show(ui, |ui| {
-                                    let rows = ((pane_h - 24.0) / 15.0).max(4.0) as usize;
+                                    let rows = ((pane_h - 24.0) / (fs * 1.3)).max(4.0) as usize;
                                     if s.show_lines {
                                         ui.horizontal_top(|ui| {
                                             ui.spacing_mut().item_spacing.x = 6.0;
@@ -362,15 +438,15 @@ pub fn show(ctx: &egui::Context) {
                                                 ui.spacing_mut().item_spacing.y = 0.0;
                                                 let n = s.src.lines().count().max(1) + if s.src.ends_with('\n') { 1 } else { 0 };
                                                 for i in 1..=n {
-                                                    ui.label(RichText::new(format!("{i:>4}")).font(mono(12.0)).color(dim()));
+                                                    ui.label(RichText::new(format!("{i:>4}")).font(mono(fs)).color(CODE_GREY));
                                                 }
                                             });
-                                            ui.add(egui::TextEdit::multiline(&mut s.src).code_editor().font(mono(12.0))
-                                                .desired_width(760.0).desired_rows(rows));
+                                            ui.add(egui::TextEdit::multiline(&mut s.src).code_editor().font(mono(fs))
+                                                .desired_width(760.0).desired_rows(rows).layouter(&mut lay));
                                         });
                                     } else {
-                                        ui.add(egui::TextEdit::multiline(&mut s.src).code_editor().font(mono(12.0))
-                                            .desired_width(800.0).desired_rows(rows));
+                                        ui.add(egui::TextEdit::multiline(&mut s.src).code_editor().font(mono(fs))
+                                            .desired_width(800.0).desired_rows(rows).layouter(&mut lay));
                                     }
                                 });
                         });
@@ -423,6 +499,20 @@ mod tests {
 
     fn row(name: &str, min: &str, max: &str, def: &str) -> ParamRow {
         ParamRow { name: name.into(), min: min.into(), max: max.into(), def: def.into() }
+    }
+
+    #[test]
+    fn the_code_box_colours_functions_variables_and_comments() {
+        let src = "{注释} 大盘:=EMA(C,5); MA5:MA(C,5);";
+        let j = code_job(src, 13.0);
+        let color_at = |needle: &str| {
+            let at = src.find(needle).unwrap();
+            j.sections.iter().find(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0).map(|s| s.format.color)
+        };
+        assert_eq!(color_at("{注释}"), Some(CODE_GREY), "a comment is grey");
+        assert_eq!(color_at("EMA"), Some(CODE_GREEN), "a built-in call is green");
+        assert_eq!(color_at("大盘"), Some(CODE_BLACK), "a user variable is black");
+        assert_eq!(color_at("MA5"), Some(CODE_BLACK), "a name with a digit is the user's");
     }
 
     #[test]

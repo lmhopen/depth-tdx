@@ -390,6 +390,7 @@ tpl.rename = 改名
 tpl.delete = 删除
 tpl.close = 关闭
 tpl.up = 前移
+tpl.top = 置顶
 tpl.down = 后移
 tpl.name = 模板名称
 tpl.save = 保存

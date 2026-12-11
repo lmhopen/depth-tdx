@@ -982,7 +982,10 @@ impl App {
     /// Write settings.json when it changed (checked at most once a second; never during
     /// screenshot runs, which use env overrides). Temp file + rename so a crash can't truncate it.
     fn save_settings(&mut self) {
-        if self.shot.is_some() || self.saved.1.elapsed() < Duration::from_secs(1) { return; }
+        if self.shot.is_some() { return; }
+        // 置顶 skips the one-second throttle: the new order lands on disk this frame
+        let urgent = self.chart.take_save_now();
+        if !urgent && self.saved.1.elapsed() < Duration::from_secs(1) { return; }
         self.saved.1 = Instant::now();
         let mut off: Vec<Exchange> = self.eng.off.iter().copied().collect();
         off.sort_by_key(|e| *e as u8);

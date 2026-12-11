@@ -37,6 +37,8 @@ pub enum Shape {
     FixedText { cond: Vec<f64>, x: f64, y: f64, align: u8, text: String, color: Option<String> },
     /// DRAWNUMBER_FIX(cond, x, y, type, number)
     FixedNumber { cond: Vec<f64>, x: f64, y: f64, align: u8, vals: Vec<f64>, color: Option<String> },
+    /// DRAWRECTREL(l, t, r, b, color): a filled rectangle in per-mille of the pane
+    RectRel { x0: f64, y0: f64, x1: f64, y1: f64, color: Option<String> },
 }
 
 /// A drawing statement together with its place in the formula. Tongdaxin paints in statement order, so a
@@ -83,6 +85,7 @@ enum Draw {
     Slope { cond: Expr, price: Expr, slope: Expr, len: Expr, direct: Expr, color: Option<String>, width: f64 },
     FixedText { cond: Expr, x: Expr, y: Expr, align: Expr, text: Expr, color: Option<String> },
     FixedNumber { cond: Expr, x: Expr, y: Expr, align: Expr, num: Expr, color: Option<String> },
+    RectRel { x0: Expr, y0: Expr, x1: Expr, y1: Expr, color: Option<Expr> },
     /// DRAWGBK / DRAWGBK_DIV: the background colours are expressions (`RGB(33,47,58)`), resolved when run
     Backdrop { cond: Expr, top: Expr, bottom: Expr, across: Expr, div: Expr },
     /// parsed for compatibility, not painted (custom candles)
@@ -257,7 +260,8 @@ fn parse_params(body: &str) -> Result<Vec<Param>, String> {
     for (i, entry) in body.split([';', '；']).map(str::trim).filter(|e| !e.is_empty()).enumerate() {
         let n = i + 1;
         if out.len() >= MAX_PARAMS { return Err(format!("more than {MAX_PARAMS} parameters")); }
-        let (name, args) = entry.split_once('(').ok_or_else(|| format!("parameter {n}: expected NAME(min,max,default)"))?;
+        // `{参数：N=3}` and prose lists are descriptions, not a parameter table: nothing to read
+        let Some((name, args)) = entry.split_once('(') else { continue };
         let args = args.trim().strip_suffix(')').ok_or_else(|| format!("parameter {n}: expected ')'"))?;
         let name = name.trim().to_uppercase();
         if !is_param_name(&name) { return Err(format!("parameter {n}: '{name}' is not a name a formula can use")); }
@@ -277,13 +281,66 @@ fn parse_params(body: &str) -> Result<Vec<Param>, String> {
 /// A parameter name is an identifier of the formula language (the lexer uppercases it).
 pub(crate) fn is_param_name(s: &str) -> bool {
     let mut c = s.chars();
-    c.next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '∮') && c.all(|c| c.is_alphanumeric() || c == '_' || c == '%' || c == '％' || c == '∮')
+    c.next().is_some_and(|c| c.is_alphabetic() || c == '_' || c == '∮' || c == '￥') && c.all(|c| c.is_alphanumeric() || c == '_' || c == '%' || c == '％' || c == '∮' || c == '￥')
 }
 
 // ---------------------------------------------------------------------- lexer
 
 #[derive(Clone, Debug, PartialEq)]
 enum Tok { Num(f64), Ident(String), Str(String), Op(String), LP, RP, Comma, Semi, Colon, Assign, Hash, Eof }
+
+/// Characters Tongdaxin formulas carry inside a name: `【操盘线】`, `超强▲`, `↑短线突击`, `CYC∞`,
+/// `换手率：`. They are punctuation to Unicode, but to a copied formula they are part of the label.
+const NAME_PUNCT: &str = "【】〖〗〔〕▲▼●◆○★☆↑↓→←∞|！？：";
+
+fn is_name_start(ch: char) -> bool {
+    ch.is_alphabetic() || ch.is_numeric() || ch == '_' || ch == '∮' || ch == '￥' || NAME_PUNCT.contains(ch)
+}
+
+fn is_name_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || ch == '%' || ch == '％' || ch == '∮' || ch == '￥' || NAME_PUNCT.contains(ch)
+}
+
+/// A line of Tongdaxin's export header: `公式名称: ...`, `参数1: ...`, `画线方法: 副图`, ...
+fn is_header_key(k: &str) -> bool {
+    matches!(k, "公式名称" | "公式描述" | "公式类型" | "公式版本" | "画线方法" | "显示小数"
+        | "坐标线位置" | "额外Y轴分界" | "参数精灵" | "参数数量" | "用法注释" | "指标类型"
+        | "无参数" | "请设置计算参数")
+        || k.strip_prefix("参数").is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// End of the header block that starts just after a `{`, when that `{` opens Tongdaxin's exported
+/// header (`{公式名称: ...`). The block ends at its `公式源码:}` line; the exporter sometimes cuts
+/// that line off, and then the header ends after the last metadata line it did write — an unclosed
+/// header must never swallow the formula that follows it.
+fn header_block_end(c: &[char], start: usize) -> Option<usize> {
+    let eol = |from: usize| from + c[from..].iter().position(|x| *x == '\n').unwrap_or(c.len() - from);
+    let first: String = c[start..eol(start)].iter().collect();
+    let key = first.split([':', '：']).next().unwrap_or("").trim();
+    if !is_header_key(key) { return None; }
+    let line_at = |i: usize| -> String { c[i..eol(i)].iter().collect() };
+    let mut i = eol(start).min(c.len());
+    // 1. the exporter's own terminator, `公式源码:}` — usage notes may run over many lines
+    let mut j = i;
+    while j < c.len() {
+        if line_at(j).trim().starts_with("公式源码") { return Some((eol(j) + 1).min(c.len())); }
+        j = (eol(j) + 1).min(c.len());
+    }
+    // 2. a header the exporter cut short: it ends at the first line that is not a field of it
+    while i < c.len() {
+        let e = eol(i);
+        let text = line_at(i);
+        let t = text.trim();
+        let next = (e + 1).min(c.len());
+        let k = t.strip_suffix('}').unwrap_or(t).split([':', '：']).next().unwrap_or("").trim();
+        let value = t.split_once([':', '：']).map(|(_, v)| v.trim()).unwrap_or("");
+        if t.ends_with('}') { return Some(next); }
+        let is_field = t.is_empty() || is_header_key(k) || value == "DRAWNULL";
+        if !is_field { return Some(i); }
+        i = next;
+    }
+    Some(i)
+}
 
 fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
     let c: Vec<char> = src.chars().collect();
@@ -296,9 +353,16 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         if ch.is_whitespace() { i += 1; continue; }
         // { ... } comment (may span lines), // to the end of the line
         if ch == '{' {
+            // the exported header block, which copied files often leave without its `}`
+            if let Some(end) = header_block_end(&c, i + 1) {
+                line += c[i..end].iter().filter(|x| **x == '\n').count();
+                i = end;
+                continue;
+            }
             let mut j = i + 1;
             while j < c.len() && c[j] != '}' { if c[j] == '\n' { line += 1; } j += 1; }
-            if j >= c.len() { return Err(format!("unclosed comment (line {line})")); }
+            // an unclosed `{` near the end of a copied file is a comment to the end, not a failure
+            if j >= c.len() { break; }
             i = j + 1;
             continue;
         }
@@ -324,10 +388,13 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             out.push((Tok::Num(n), line));
             continue;
         }
-        if ch.is_alphabetic() || ch == '_' || ch == '∮' {
+        if is_name_start(ch) && !(ch == '|' && c.get(i + 1) == Some(&'|')) {
             let s = i;
-            // 全角 `％` rides in copied names like 换手％; a name is just a label to the chart
-            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_' || c[i] == '%' || c[i] == '％' || c[i] == '∮') { i += 1; }
+            // 全角 `％` and `￥` ride in copied names like 换手％ / ￥①; a name is just a label to the chart
+            while i < c.len() && is_name_char(c[i]) {
+                if c[i] == '|' && c.get(i + 1) == Some(&'|') { break; }
+                i += 1;
+            }
             out.push((Tok::Ident(c[s..i].iter().collect::<String>().to_uppercase()), line));
             continue;
         }
@@ -388,50 +455,83 @@ impl Parser {
 
     fn stmt(&mut self) -> Result<Stmt, String> {
         let line = self.line();
-        // Tongdaxin allows a bare expression as a plot statement, e.g. `100,COLORWHITE;` draws a
-        // horizontal line at 100. Only an identifier followed by `:=`, `:` or `(` is a named statement.
-        let is_named = matches!(self.peek(), Tok::Ident(_))
-            && matches!(self.t.get(self.i + 1).map(|x| &x.0), Some(Tok::Assign) | Some(Tok::Colon) | Some(Tok::LP));
-        if is_named {
-            let t = self.bump();
-            let Tok::Ident(name) = t else { return Err(format!("expected a name, got {t:?} (line {line})")); };
-            match self.peek().clone() {
-                Tok::Assign => {
-                    self.bump();
-                    let e = self.expr()?;
-                    let _ = self.mods()?;
-                    self.eat(&Tok::Semi);
-                    Ok(Stmt::Assign(name, e))
-                }
-                Tok::Colon => {
-                    self.bump();
-                    let e = self.expr()?;
-                    let m = self.mods()?;
-                    self.eat(&Tok::Semi);
-                    // `名称:STICKLINE(...)`: Tongdaxin only uses the name as the drawing's label. Read as a
-                    // plotted line it would be a gap (STICKLINE has no value), so the bars never showed.
-                    if let EK::Call(f, args) = &e.k {
-                        if let Some(d) = draw(f, args.clone(), m.color.clone(), m.linethick, line)? { return Ok(Stmt::Draw(name, d)); }
-                    }
-                    Ok(Stmt::Plot { name, e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style })
-                }
-                Tok::LP => {
-                    let args = self.args()?;
-                    let m = self.mods()?;
-                    self.eat(&Tok::Semi);
-                    // a drawing function paints; any other call is a plotted line, e.g. IF(...)
-                    match draw(&name, args.clone(), m.color.clone(), m.linethick, line)? {
-                        Some(d) => Ok(Stmt::Draw(String::new(), d)),
-                        None => Ok(Stmt::Plot { name: String::new(), e: Expr { line, k: EK::Call(name, args) }, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style }),
-                    }
-                }
-                _ => Err(format!("expected ':' or ':=' after {name} (line {line})")),
-            }
-        } else {
-            let e = self.expr()?;
-            let m = self.mods()?;
+        // `AUTOFILTER;` is a 交易系统 switch, not a value: a copied formula's line is a no-op here
+        if self.is_kw("AUTOFILTER")
+            && matches!(self.t.get(self.i + 1).map(|x| &x.0), Some(Tok::Semi) | Some(Tok::Eof))
+        {
+            self.bump();
             self.eat(&Tok::Semi);
-            Ok(Stmt::Plot { name: String::new(), e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style })
+            return Ok(Stmt::Draw(String::new(), Draw::Ignore));
+        }
+        // `名称:=...` / `名称:...` / `名称(单位):...` are named statements; everything else is a bare
+        // expression. Tongdaxin allows a bare expression as a plot statement, e.g. `100,COLORWHITE;`
+        // draws a horizontal line at 100.
+        let named = match self.peek() {
+            Tok::Ident(name) => Some(name.clone()),
+            _ => None,
+        };
+        if let Some(name) = named {
+            let next = self.t.get(self.i + 1).map(|x| x.0.clone());
+            if next == Some(Tok::Assign) {
+                self.bump();
+                self.bump();
+                let e = self.expr()?;
+                let _ = self.mods()?;
+                self.eat(&Tok::Semi);
+                return Ok(Stmt::Assign(name, e));
+            }
+            if next == Some(Tok::LP) {
+                // TDX lets a plotted name carry a parenthesised unit, e.g. `总资金(万):AMOUNT/10000`.
+                // The parens only make it a name when they close onto a `:`, otherwise this is a call
+                // and the statement is an expression, e.g. `SUM(V*C,0)/SUM(V,0),COLORYELLOW;`.
+                let save = self.i;
+                self.bump();
+                let args = self.args()?;
+                if self.peek() == &Tok::Colon {
+                    self.bump();
+                    let e = self.expr()?;
+                    let m = self.mods()?;
+                    self.eat(&Tok::Semi);
+                    let label = unit_label(&name, &args);
+                    return Ok(Stmt::Plot { name: label, e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style });
+                }
+                self.i = save;
+            }
+            if next == Some(Tok::Colon) {
+                self.bump();
+                self.bump();
+                let e = self.expr()?;
+                let m = self.mods()?;
+                self.eat(&Tok::Semi);
+                // `名称:STICKLINE(...)`: Tongdaxin only uses the name as the drawing's label. Read as a
+                // plotted line it would be a gap (STICKLINE has no value), so the bars never showed.
+                if let Some(d) = paint_of(&e, &m, line)? { return Ok(Stmt::Draw(name, d)); }
+                return Ok(Stmt::Plot { name, e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style });
+            }
+        }
+        let e = self.expr()?;
+        let m = self.mods()?;
+        // trailing tokens a copied formula leaves behind (`STICKLINE(...)...;` and similar) stop here
+        if !matches!(self.peek(), Tok::Semi | Tok::Eof) { self.skip_stmt(); }
+        self.eat(&Tok::Semi);
+        if let Some(d) = paint_of(&e, &m, line)? { return Ok(Stmt::Draw(String::new(), d)); }
+        // a naked condition line is a leftover stock-picking test, not a line to draw
+        if is_logical(&e) { return Ok(Stmt::Draw(String::new(), Draw::Ignore)); }
+        Ok(Stmt::Plot { name: String::new(), e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style })
+    }
+
+    /// Drop the rest of the current statement: copied formulas carry tails like `STICKLINE(...)*X`
+    /// where the drawing is the statement and the arithmetic around it is noise.
+    fn skip_stmt(&mut self) {
+        let mut depth = 0i32;
+        while !matches!(self.peek(), Tok::Eof) {
+            match self.peek() {
+                Tok::LP => depth += 1,
+                Tok::RP => depth -= 1,
+                Tok::Semi if depth <= 0 => return,
+                _ => {}
+            }
+            self.bump();
         }
     }
 
@@ -495,11 +595,23 @@ impl Parser {
         let mut a = self.cmp()?;
         while self.is_kw("AND") || self.is_op("&&") {
             let line = self.line();
+            // `X AND ()` is a copied formula whose operand fell out: false, like an empty call
+            if self.empty_call() {
+                self.i += 3;
+                a = Expr { line, k: EK::Bin("AND".into(), Box::new(a), Box::new(Expr { line, k: EK::Num(0.0) })) };
+                continue;
+            }
             self.bump();
             let b = self.cmp()?;
             a = Expr { line, k: EK::Bin("AND".into(), Box::new(a), Box::new(b)) };
         }
         Ok(a)
+    }
+
+    /// `AND()` / `OR()`: a keyword call left with no arguments.
+    fn empty_call(&self) -> bool {
+        self.t.get(self.i + 1).map(|x| &x.0) == Some(&Tok::LP)
+            && self.t.get(self.i + 2).map(|x| &x.0) == Some(&Tok::RP)
     }
 
     fn cmp(&mut self) -> Result<Expr, String> {
@@ -566,6 +678,14 @@ impl Parser {
             Tok::Num(n) => Expr { line, k: EK::Num(n) },
             Tok::Str(s) => Expr { line, k: EK::Str(s) },
             Tok::Ident(name) => {
+                // a copied formula wrapped a name across two lines (`BARSLAST(立桩` / `量)`)
+                let mut name = name;
+                loop {
+                    let Tok::Ident(next) = self.peek().clone() else { break };
+                    if self.t[self.i].1 == line || !joins_lines(&name, &next) { break; }
+                    name.push_str(&next);
+                    self.bump();
+                }
                 if self.peek() == &Tok::LP {
                     Expr { line, k: EK::Call(name, self.args()?) }
                 } else {
@@ -574,8 +694,21 @@ impl Parser {
             }
             Tok::LP => {
                 let e = self.expr()?;
-                self.expect(&Tok::RP, "')'")?;
-                e
+                // copied formulas lose the `IF` of a conditional line and keep `(condition, price)`
+                // or `(condition, price, gap)`: read it back as IF
+                if self.eat(&Tok::Comma) {
+                    let y = self.expr()?;
+                    let z = if self.eat(&Tok::Comma) {
+                        self.expr()?
+                    } else {
+                        Expr { line, k: EK::Var("DRAWNULL".into()) }
+                    };
+                    self.expect(&Tok::RP, "')'")?;
+                    Expr { line, k: EK::Call("IF".into(), vec![e, y, z]) }
+                } else {
+                    self.expect(&Tok::RP, "')'")?;
+                    e
+                }
             }
             t => return Err(format!("unexpected {t:?} (line {line})")),
         };
@@ -591,6 +724,51 @@ impl Parser {
             Some(p) => Ok(Expr { line, k: EK::Period(Box::new(e), p) }),
             None => Err(format!("'#{name}' is not a period Depth has: use #DAY, #WEEK, #MONTH, #QUARTER or #YEAR (line {line})")),
         }
+    }
+}
+
+/// The chart label of a plot written `名称(单位): ...`; anything exotic keeps the bare name.
+fn unit_label(name: &str, args: &[Expr]) -> String {
+    let mut parts = Vec::new();
+    for a in args {
+        parts.push(match &a.k {
+            EK::Num(n) => fmt_num(*n),
+            EK::Var(v) => v.clone(),
+            EK::Str(s) => s.clone(),
+            _ => return name.to_string(),
+        });
+    }
+    format!("{name}({})", parts.join(","))
+}
+
+/// Two names on different lines are one name that a copy wrapped: `BARSLAST(立桩` then `量)`.
+/// Only Chinese neighbours join, so `AND` / `OR` never swallow the word after them.
+fn joins_lines(a: &str, b: &str) -> bool {
+    let joint = |c: Option<char>| c.is_some_and(|c| !c.is_ascii() && is_name_char(c));
+    joint(a.chars().last()) && joint(b.chars().next())
+}
+
+/// The drawing a statement paints, if its expression is (or starts with) a drawing function.
+/// `STICKLINE(...)*X` is a drawing in a copied formula: the factor is noise, the bars are the point.
+fn paint_of(e: &Expr, m: &Mods, line: usize) -> Result<Option<Draw>, String> {
+    let mut e = e;
+    loop {
+        match &e.k {
+            EK::Call(f, args) => return draw(f, args.clone(), m.color.clone(), m.linethick, line),
+            EK::Bin(_, a, _) => e = a,
+            EK::Neg(x) => e = x,
+            _ => return Ok(None),
+        }
+    }
+}
+
+/// A condition read as a whole statement: `MA(C,20)<MA(C,30) AND ...;` is a stock-picking test a
+/// copied indicator still carries, not a line anyone wants to see drawn.
+fn is_logical(e: &Expr) -> bool {
+    match &e.k {
+        EK::Not(_) => true,
+        EK::Bin(op, _, _) => matches!(op.as_str(), ">" | "<" | ">=" | "<=" | "=" | "==" | "!=" | "<>" | "AND" | "OR" | "&&" | "||"),
+        _ => false,
     }
 }
 
@@ -620,7 +798,17 @@ fn draw(name: &str, args: Vec<Expr>, color: Option<String>, linethick: f64, line
         "DRAWGBK" | "DRAWGBK_DIV" => Draw::Backdrop {
             cond: a(0)?, top: a(1)?, bottom: a(2)?, across: num(3, 0.0), div: num(4, 0.0),
         },
-        "DRAWKLINE" | "DRAWRECTREL" | "DRAWRECT" => Draw::Ignore,
+        // 交易系统 signals: BUY / SELL (and the pasted `BUYSHORT_BUY` / `SELL_SELLSHORT` names) paint
+        // an arrow at the price instead of failing as an unknown function
+        "BUY" | "BUYSHORT" | "BUY_BUYSHORT" | "BUYSHORT_BUY" => Draw::Icon {
+            cond: a(0)?, at: a(1)?, icon: Expr { line, k: EK::Num(1.0) }, color: Some("#ff4d4d".into()),
+        },
+        "SELL" | "SELLSHORT" | "SELL_BUY" | "SELL_SELLSHORT" => Draw::Icon {
+            cond: a(0)?, at: a(1)?, icon: Expr { line, k: EK::Num(2.0) }, color: Some("#26c281".into()),
+        },
+        // DRAWRECTREL(l, t, r, b, color): a filled rectangle in per-mille of the pane (仓位温度计's thermometer)
+        "DRAWRECTREL" => Draw::RectRel { x0: a(0)?, y0: a(1)?, x1: a(2)?, y1: a(3)?, color: args.get(4).cloned() },
+        "DRAWKLINE" | "DRAWRECT" => Draw::Ignore,
         "DRAWSL" => Draw::Slope { cond: a(0)?, price: a(1)?, slope: a(2)?, len: a(3)?, direct: a(4)?, color, width: linethick },
         _ => return Ok(None),
     }))
@@ -654,9 +842,15 @@ impl<'a> Ev<'a> {
                 Stmt::Plot { name, e, color, hist, nodraw, style } => {
                     let v = self.eval(e)?;
                     self.vars.insert(name.clone(), v);
+                    // `控仓(险):...` is also referenced as the call `控仓(险)`: the bare name finds it
+                    if let Some((base, unit)) = name.split_once('(') {
+                        if unit.ends_with(')') { self.vars.entry(base.to_string()).or_insert(v); }
+                    }
                     if plots.len() >= 64 { return Err(format!("more than 64 plots (at {name})")); }
-                    // NODRAW keeps its values for the legend, the drawing code skips the line itself
-                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw: *nodraw, style: *style, vals: self.vec(v), order: at });
+                    // NODRAW keeps its values for the legend, the drawing code skips the line itself;
+                    // Tongdaxin's SAR paints itself, so NODRAW written after it does not hide the dots
+                    let nodraw = *nodraw && !matches!(&e.k, EK::Call(f, _) if f == "SAR");
+                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw, style: *style, vals: self.vec(v), order: at });
                 }
                 Stmt::Draw(name, d) => {
                     if !name.is_empty() {
@@ -678,7 +872,9 @@ impl<'a> Ev<'a> {
             EK::Var(name) => {
                 if let Some(v) = self.vars.get(name) { *v }
                 else if let Some(v) = self.column(name) { v }
-                else { return Err(format!("unknown name {name} (line {line})")); }
+                // a name the formula never assigns (a typo, or level-2 data this chart has no feed
+                // for): a gap that keeps the rest of the formula drawing, like Tongdaxin's DRAWNULL
+                else { self.series(vec![f64::NAN; self.n]) }
             }
             EK::Neg(x) => { let v = self.eval(x)?; self.map1(v, |x| -x) }
             EK::Not(x) => { let v = self.eval(x)?; self.map1(v, |x| if x == 0.0 { 1.0 } else { 0.0 }) }
@@ -759,6 +955,8 @@ impl<'a> Ev<'a> {
             "PERIOD" => vec![period_code(b) as f64; self.n],
             // minutes since the trading day opened; crypto trades around the clock, so from 00:00 UTC
             "FROMOPEN" => b.iter().map(|x| x.t.div_euclid(60_000).rem_euclid(1440) as f64).collect(),
+            "HOUR" => b.iter().map(|x| x.t.div_euclid(3_600_000).rem_euclid(24) as f64).collect(),
+            "MINUTE" => b.iter().map(|x| x.t.div_euclid(60_000).rem_euclid(60) as f64).collect(),
             "BARSTATUS" => (0..self.n).map(|i| if i == 0 { 1.0 } else if i + 1 == self.n { 2.0 } else { 0.0 }).collect(),
             // nothing goes ex-rights in crypto: the adjusted close and volume are the plain ones
             "DCLOSE" => b.iter().map(|x| x.c).collect(),
@@ -858,6 +1056,9 @@ impl<'a> Ev<'a> {
 
     fn call(&mut self, name: &str, a: &[Val], line: usize) -> Result<Val, String> {
         let n = self.n;
+        // `控仓(险)` is the plot `控仓(险)` used in an expression: when the name is a variable of
+        // this formula, the parentheses are a unit, not a call
+        if let Some(v) = self.vars.get(name) { return Ok(*v); }
         let need = |k: usize| if a.len() < k { Err(format!("{name}: expects {k} arguments (line {line})")) } else { Ok(()) };
         let arg = |i: usize| a.get(i).copied().unwrap_or(Val::Num(f64::NAN));
         // a period is the latest value of its column: formulas use a constant, as Tongdaxin does
@@ -1024,9 +1225,33 @@ impl<'a> Ev<'a> {
                     Val::Ser(_) => slope_var(&x, &self.vec(arg(1))),
                 })
             }
-            // the logic keywords as calls: Tongdaxin accepts both `A AND B` and `AND(A,B)`
-            "AND" => { need(2)?; self.map2(arg(0), arg(1), |a, b| (a != 0.0 && b != 0.0) as u8 as f64) }
-            "OR" => { need(2)?; self.map2(arg(0), arg(1), |a, b| (a != 0.0 || b != 0.0) as u8 as f64) }
+            // the logic keywords as calls: Tongdaxin accepts both `A AND B` and `AND(A,B)`;
+            // a copied formula can also leave the arguments out (`X AND ()`), which is false
+            "AND" => {
+                if a.len() < 2 { self.series(vec![0.0; n]) }
+                else { self.map2(arg(0), arg(1), |a, b| (a != 0.0 && b != 0.0) as u8 as f64) }
+            }
+            "OR" => {
+                if a.len() < 2 { self.series(vec![0.0; n]) }
+                else { self.map2(arg(0), arg(1), |a, b| (a != 0.0 || b != 0.0) as u8 as f64) }
+            }
+            // ROC(X,N) is the percent change over N bars; some copies write ROC(N) for the close
+            "ROC" => {
+                need(1)?;
+                let (x, k): (Vec<f64>, f64) = if a.len() >= 2 {
+                    (self.vec(arg(0)), self.num(arg(1)))
+                } else {
+                    (self.bars.iter().map(|b| b.c).collect(), self.num(arg(0)))
+                };
+                let step = k as i64;
+                self.series((0..x.len()).map(|i| {
+                    let j = i as i64 - step;
+                    match x.get(j as usize) {
+                        Some(&base) if j >= 0 && base != 0.0 => (x[i] - base) / base * 100.0,
+                        _ => f64::NAN,
+                    }
+                }).collect())
+            }
             "NOT" => { need(1)?; self.map1(arg(0), |a| (a == 0.0) as u8 as f64) }
             // a colour in a numeric position (DRAWBAND's args are evaluated before `color()`)
             "RGB" => self.series(vec![f64::NAN; n]),
@@ -1059,7 +1284,8 @@ impl<'a> Ev<'a> {
             | "AMO" | "AMOUNT2" | "CODE" | "BARSTATUS" | "TOTALFZNUM" | "ACTINVOL" | "LARGEOUTTRDVOL"
             | "HY_INDEXA" | "HY_INDEXADV" | "HY_INDEXDEC"
             | "EXTDATA_USER" | "STR2CON" | "NAMEINCLUDE" | "EXTERNVALUE" | "INSUM" | "INSORT"
-            | "DTPRICE" | "PEAK" => self.series(vec![f64::NAN; n]),
+            | "DTPRICE" | "PEAK" | "TROUGH" | "LOWRANGE"
+            | "GPJYVALUE" | "GPONEDAT" | "GPJYVALUE2" | "L2_AMOUNT" => self.series(vec![f64::NAN; n]),
             // pane decorations: no value of their own when used in an expression
             "DRAWRECTREL" | "DRAWRECT" | "DRAWGBK" | "DRAWGBK_DIV" | "DRAWKLINE" | "DRAWICON"
             | "DRAWTEXT" | "DRAWTEXT_FIX" | "DRAWNUMBER" | "DRAWNUMBER_FIX" | "DRAWLINE" | "DRAWSL"
@@ -1157,6 +1383,13 @@ impl<'a> Ev<'a> {
                 let al = self.eval(align)?; let al = self.num(al);
                 let v = self.eval(num)?; let v = self.vec(v);
                 self.paint(Shape::FixedNumber { cond: c, x: fx, y: fy, align: al as u8, vals: v, color: color.clone() });
+            }
+            Draw::RectRel { x0, y0, x1, y1, color } => {
+                let (a, b, c, d) = (self.eval(x0)?, self.eval(y0)?, self.eval(x1)?, self.eval(y1)?);
+                let (x0, y0, x1, y1) = (self.num(a), self.num(b), self.num(c), self.num(d));
+                let c = color.as_ref().and_then(|e| self.color(e));
+                // a DRAWNULL corner (an unset reference value) leaves the rectangle unpainted
+                if [x0, y0, x1, y1].iter().all(|v| v.is_finite()) { self.paint(Shape::RectRel { x0, y0, x1, y1, color: c }); }
             }
             Draw::Slope { cond, price, slope, len, direct, color, width } => {
                 let c = self.eval(cond)?; let c = self.vec(c);
@@ -1492,7 +1725,7 @@ fn stddev_var(x: &[f64], n: &[f64], sample: bool) -> Vec<f64> {
         let m = (sum[i + 1] - sum[s]) / size as f64;
         let v = ((sq[i + 1] - sq[s]) - size as f64 * m * m).max(0.0);
         let d = if sample { size.saturating_sub(1) } else { size };
-        if d > 0 { o[i] = (v / d as f64).sqrt(); }
+        o[i] = if d > 0 { (v / d as f64).sqrt() } else { 0.0 };
     }
     o
 }
@@ -1813,8 +2046,10 @@ fn stddev(x: &[f64], n: usize, sample: bool) -> Vec<f64> {
         if !w.iter().all(|v| v.is_finite()) { continue; }
         let m = w.iter().sum::<f64>() / n as f64;
         let v = w.iter().map(|v| (v - m).powi(2)).sum::<f64>();
+        // a one-bar window has no sample spread: Tongdaxin gives 0 (not a missing value), so
+        // `STD(X,1)` in a formula with default parameters still draws instead of leaving a gap
         let d = if sample { n.saturating_sub(1) } else { n };
-        if d > 0 { o[i] = (v / d as f64).sqrt(); }
+        o[i] = if d > 0 { (v / d as f64).sqrt() } else { 0.0 };
     }
     o
 }
@@ -2020,7 +2255,7 @@ impl Shape {
             Shape::Band { a, b, .. } => { add(a, out); add(b, out); }
             Shape::Text { at, .. } | Shape::Number { at, .. } | Shape::Icon { at, .. } | Shape::Polyline { at, .. } => add(at, out),
             Shape::Slope { price, .. } => add(price, out),
-            Shape::FixedText { .. } | Shape::FixedNumber { .. } | Shape::Backdrop { .. } => {}
+            Shape::FixedText { .. } | Shape::FixedNumber { .. } | Shape::Backdrop { .. } | Shape::RectRel { .. } => {}
         }
     }
 }
@@ -2068,6 +2303,7 @@ mod tests {
         let o = run("A:AND(C>O, V>0);\nB:OR(A, NOT(A));\nX:XMA(C,5);\nW:WINNER(C);\nDRAWRECTREL(0,0,100,100);\nF:FORCAST(C,5);\nS:SUMBARS(V,1000);\nBC:BARSLASTCOUNT(C>O);", 30);
         assert_eq!(o.err, None);
         assert_eq!(o.plots.len(), 7, "the rectangle paints nothing");
+        assert!(o.shapes.iter().any(|s| matches!(s.shape, Shape::RectRel { .. })), "DRAWRECTREL paints a rectangle");
         assert!(o.plots.iter().all(|p| !p.title.is_empty()));
         assert_eq!(o.plots[1].vals[29], 1.0, "OR(A,NOT(A)) is always true");
         assert!(o.plots[3].vals[29].is_nan(), "WINNER has no crypto value");
@@ -2142,9 +2378,9 @@ mod tests {
         // SUM totals everything so far when the period is the bar count
         let o = run("A:SUM(C,BARSCOUNT(C));", 5);
         assert_eq!(o.plots[0].vals, [100.0, 201.0, 303.0, 406.0, 510.0]);
-        // STD over everything so far: one bar has no sample spread
+        // STD over everything so far: one bar has no sample spread, which Tongdaxin reads as 0
         let o = run("A:STD(C,BARSCOUNT(C));", 4);
-        assert!(o.plots[0].vals[0].is_nan());
+        assert_eq!(o.plots[0].vals[0], 0.0);
         let want = [0.5f64.sqrt(), 1.0, (5.0f64 / 3.0).sqrt()];
         for (got, want) in o.plots[0].vals[1..].iter().zip(want) { assert!((got - want).abs() < 1e-12, "{got} vs {want}"); }
         // a window longer than the history still has no value, as with a constant period
@@ -2170,7 +2406,7 @@ mod tests {
         // spread and deviation over everything so far
         let o = run("A:STDP(C,BARSCOUNT(C));\nB:VAR(C,BARSCOUNT(C));\nD:VARP(C,BARSCOUNT(C));\nE:AVEDEV(C,BARSCOUNT(C));", 4);
         near(&o.plots[0].vals, &[0.0, 0.5, (2.0f64 / 3.0).sqrt(), 1.118033988749895]);
-        near(&o.plots[1].vals, &[f64::NAN, 0.5, 1.0, 5.0 / 3.0]);
+        near(&o.plots[1].vals, &[0.0, 0.5, 1.0, 5.0 / 3.0]);
         near(&o.plots[2].vals, &[0.0, 0.25, 2.0 / 3.0, 1.25]);
         near(&o.plots[3].vals, &[0.0, 0.5, 2.0 / 3.0, 1.0]);
         // averages whose smoothing follows the bar count
@@ -2207,6 +2443,14 @@ B:A,COLORRED;", 6);
         assert_eq!(o.err, None);
         assert_eq!(o.plots[0].title, "换手％");
         assert!(o.plots[0].nodraw);
+    }
+
+    #[test]
+    fn a_full_width_yen_rides_in_a_plot_name() {
+        // copied formulas use ￥① as a variable: the full-width currency sign belongs to the name
+        let o = run("￥①:IF(C>O,60,0),LINETHICK3,COLORGRAY;", 8);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots[0].title, "￥①");
     }
 
     #[test]
@@ -2376,6 +2620,54 @@ P:CCI(14);", 40);
     }
 
     #[test]
+    fn a_pasted_conditional_pair_reads_as_a_conditional_value() {
+        // 增强版MACD's line lost its `IF` and kept only `(condition, price)`: it still has to load,
+        // as IF(condition, price, DRAWNULL), with the NODRAW line drawing nothing
+        let o = run("(C>101, H*1.3),COLOR000080,NODRAW;", 6);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 1);
+        assert!(o.plots[0].nodraw);
+        assert!(o.plots[0].vals[..2].iter().all(|v| v.is_nan()), "{:?}", o.plots[0].vals);
+        assert!((o.plots[0].vals[5] - 106.0 * 1.3).abs() < 1e-9);
+        // a plain parenthesised expression still groups
+        let o = run("A:(C+1)*2;", 3);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots[0].vals, [202.0, 204.0, 206.0]);
+    }
+
+    #[test]
+    fn a_plot_name_may_carry_a_paren_unit() {
+        // TDX技术_不赚钱你找我 has `总资金(万):AMOUNT/10000`: the parens name the line, not a call
+        let o = run("总资金(万):AMOUNT/10000,COLORFF00FF,NODRAW;", 3);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 1);
+        assert_eq!(o.plots[0].title, "总资金(万)");
+        assert!(o.plots[0].nodraw);
+        // a real call still draws as before
+        let o = run("DRAWICON(C>101, L, 1);", 4);
+        assert_eq!(o.err, None);
+        assert_eq!(o.shapes.len(), 1);
+    }
+
+    #[test]
+    fn trade_signal_lines_paint_arrows_instead_of_failing() {
+        // 唐奇安通道: the channel lines have to draw, so the 交易系统 signal lines and AUTOFILTER
+        // must not abort the run
+        let src = "{主图}\n周期高点:REF(HHV(H,3),1);\n周期低点:REF(LLV(L,3),1);\n平空开多:=HIGH>=周期高点;\n平多开空:=LOW<=周期低点;\nBUYSHORT_BUY(平空开多,LOW);\nSELL_SELLSHORT(平多开空,HIGH);\nAUTOFILTER;";
+        let o = run(src, 8);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 2);
+        assert!(o.plots.iter().all(|p| p.vals[3..].iter().all(|v| v.is_finite())));
+        assert_eq!(o.shapes.len(), 2);
+        assert!(matches!(&o.shapes[0].shape, Shape::Icon { icon: 1, color: Some(c), .. } if c == "#ff4d4d"));
+        assert!(matches!(&o.shapes[1].shape, Shape::Icon { icon: 2, color: Some(c), .. } if c == "#26c281"));
+        // plain BUY / SELL names work the same way
+        let o = run("BUY(C>100, L);\nSELL(C>100, H);", 4);
+        assert_eq!(o.err, None);
+        assert_eq!(o.shapes.len(), 2);
+    }
+
+    #[test]
     fn drawings_become_shapes() {
         let o = run("DRAWTEXT(C>101, H, '买入'),COLORRED;\nSTICKLINE(C>101, O, C, 1, 0),COLORSTICK;\nDRAWICON(C>101, L, 1);\nDRAWBAND(C, RGB(255,0,0), REF(C,1), RGB(0,255,0));", 6);
         assert_eq!(o.err, None);
@@ -2461,6 +2753,15 @@ B:A*2;", 6);
         let s = &o.plots[0].vals;
         assert!(s[5] < all[5].l, "a rising trend keeps SAR below the low");
         assert!(s[14] > all[14].h, "a break turns the trend and lifts SAR above the high");
+    }
+
+    #[test]
+    fn a_sar_plot_draws_even_under_nodraw() {
+        // NOTEXTWAVE:SAR(...),NODRAW still shows the parabolic dots in Tongdaxin
+        let src = "{参数: 天数参数(2,120,4); 加速因子参数(1,120,2); 反向临界参数(1,120,20)}\nNOTEXTWAVE:SAR(天数参数,加速因子参数,反向临界参数),NODRAW;";
+        let o = run(src, 12);
+        assert_eq!(o.err, None);
+        assert!(!o.plots[0].nodraw);
     }
 
     #[test]
@@ -2629,6 +2930,70 @@ B:A*2;", 6);
         }
     }
 
+    #[test]
+    fn an_export_header_without_its_closing_brace_keeps_the_formula() {
+        // the exporter cut `公式源码:}` off, and a `}` further down must not make the body a comment
+        let o = run("{名称: HEADER}\n{公式名称: HEADER\n公式类型: 技术指标公式-其他类型\n画线方法: 副图\n\n参数精灵:无\n\nA:C;\nB:MA(C,3);", 6);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 2, "the body after a truncated header still parses");
+        // a complete header swallows its usage notes, not the code after `公式源码:}`
+        let o = run("{公式名称: X\n用法注释:\n1.一条注释\n公式源码:}\nA:C;\nB:=1;{}", 6);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 1);
+    }
+
+    #[test]
+    fn names_may_carry_full_width_brackets_and_symbols() {
+        let o = run("【操盘线】:EMA(C,5);\n超强▲:=C>0;\n↑买:IF(超强▲,【操盘线】,DRAWNULL);", 20);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots[0].title, "【操盘线】");
+        assert_eq!(o.plots[1].title, "↑买");
+        assert!(o.plots[1].vals[19].is_finite());
+    }
+
+    #[test]
+    fn a_bare_condition_draws_nothing_and_a_multiplied_draw_still_paints() {
+        let o = run("MA(C,5)<MA(C,10) AND C<O;\nSTICKLINE(C>O,0,C,2,0)*1,COLORRED;\nCROSS(80,RSI)*40,LINETHICK3;", 20);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 1, "only the unnamed CROSS line is drawn");
+        assert_eq!(o.shapes.len(), 1, "the multiplier around STICKLINE is noise");
+    }
+
+    #[test]
+    fn a_name_wrapped_across_two_lines_is_one_name() {
+        let o = run("立桩量:=V>REF(V,1);\nX:=IF(BARSLAST(立桩\n量)=0,1,0);", 10);
+        assert_eq!(o.err, None);
+        assert!(o.plots.is_empty(), "assignments only");
+    }
+
+    #[test]
+    fn a_paren_pair_or_triple_reads_as_if() {
+        let o = run("A:=1;\nB:(A,2,3);\nC:(A>0,C,DRAWNULL);", 4);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots[0].vals[3], 2.0, "(cond, x, y) is IF(cond, x, y)");
+        assert_eq!(o.plots[1].vals[3], 103.0, "(cond, x) keeps the gap when the condition fails nowhere");
+    }
+
+    #[test]
+    fn an_undefined_name_is_a_gap_and_a_unit_name_can_be_a_condition() {
+        let o = run("X:UNKNOWNNAME+0;\n控仓(险):C>O,NODRAW;\nSTICKLINE(控仓(险),C,C+1,1,0);", 6);
+        assert_eq!(o.err, None);
+        assert!(o.plots[0].vals.iter().all(|v| v.is_nan()), "an unassigned name is a gap");
+        assert_eq!(o.plots[1].title, "控仓(险)");
+        assert_eq!(o.shapes.len(), 1, "the labelled name works as a condition");
+    }
+
+    #[test]
+    fn an_empty_keyword_call_and_prose_parameters_are_tolerated() {
+        let o = run("A:=COUNT(C>O,1) AND();\nH:HOUR;\nM:MINUTE;", 4);
+        assert_eq!(o.err, None);
+        assert!(o.plots[0].vals.iter().all(|v| *v == 0.0), "AND() with no operand is false");
+        assert_eq!(o.plots[0].vals[2], 0.0, "00:02 is hour 0");
+        assert_eq!(o.plots[1].vals[2], 2.0);
+        let t = Tdx::parse("{参数：N=3}\nA:C;", "x").unwrap();
+        assert!(t.param_list().is_empty(), "prose in a parameter comment is not a table");
+    }
+
     /// Bulk check of a folder of copied Tongdaxin formulas: `TDX_BULK_DIR=... cargo test ... -- --ignored --nocapture`
     #[test]
     #[ignore = "needs TDX_BULK_DIR"]
@@ -2676,6 +3041,20 @@ B:A*2;", 6);
         if !path.is_empty() { std::fs::write(&path, &report).expect("report"); }
         print!("{report}");
         assert_eq!(ok + parse_fail.len() + run_fail.len() + empty.len(), total);
+    }
+
+    #[test]
+    fn a_one_bar_std_has_no_spread_instead_of_a_gap() {
+        // `TDX技术_MA2560波动率` keeps NN=1 in its parameter table: the band used to be all NaN, so
+        // UPR/DWN (the whole formula) drew nothing. A one-bar window now reads as 0 and the band
+        // closes onto its moving average instead of vanishing.
+        let o = run("V:=C;\nUPR:MA(C,1)+STD(V,1);\nDWN:MA(C,1)-STD(V,1);", 5);
+        assert_eq!(o.err, None);
+        near(&o.plots[0].vals, &[100.0, 101.0, 102.0, 103.0, 104.0]);
+        near(&o.plots[1].vals, &[100.0, 101.0, 102.0, 103.0, 104.0]);
+        // a per-bar period of one behaves the same way
+        let o = run("A:STD(C,BARSCOUNT(C)-BARSCOUNT(C)+1);", 4);
+        assert_eq!(o.plots[0].vals, [0.0; 4]);
     }
 
 }

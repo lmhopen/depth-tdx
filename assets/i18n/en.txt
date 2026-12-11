@@ -391,6 +391,7 @@ tpl.rename = Rename
 tpl.delete = Delete
 tpl.close = Close
 tpl.up = Move up
+tpl.top = Move to top
 tpl.down = Move down
 tpl.name = Template name
 tpl.save = Save

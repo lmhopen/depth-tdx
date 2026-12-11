@@ -23,6 +23,8 @@ enum Act {
     Delete(usize),
     Up(usize),
     Down(usize),
+    /// 置顶: the template jumps to the front of the list (the others keep their order)
+    Top(usize),
 }
 
 /// How many template names fit side by side in `avail` px: while more names follow the current one
@@ -90,9 +92,13 @@ impl Chart {
                 super::chrome::chevron_down(ui.painter(), more.rect.center(), theme::mu());
                 egui::Popup::menu(&more).show(|ui| {
                     super::chrome::menu_rows(ui, 160.0);
-                    for (i, tp) in self.templates.iter().enumerate().skip(fold) {
-                        if super::chrome::menu_row(ui, Some(i) == active, &tp.name, None).clicked() { pick = Some(i); ui.close(); }
-                    }
+                    // the full template list can be taller than the screen: scroll it inside the menu
+                    let h = (ui.ctx().content_rect().height() - 80.0).max(160.0);
+                    egui::ScrollArea::vertical().id_salt("tpl-fold").max_height(h).show(ui, |ui| {
+                        for (i, tp) in self.templates.iter().enumerate().skip(fold) {
+                            if super::chrome::menu_row(ui, Some(i) == active, &tp.name, None).clicked() { pick = Some(i); ui.close(); }
+                        }
+                    });
                 });
             }
         });
@@ -108,6 +114,20 @@ impl Chart {
                 && tp.main == self.main_ind && tp.main_on == self.main_ind_on
         })
     }
+
+    /// 置顶: the template at `i` moves to the front, the rest keep their order. The new order is
+    /// written to settings.json on this frame.
+    fn top_template(&mut self, i: usize) {
+        if i >= self.templates.len() { return; }
+        self.tpl_sel = Some(0);
+        if i == 0 { return; }
+        let tp = self.templates.remove(i);
+        self.templates.insert(0, tp);
+        self.tpl_save_now = true;
+    }
+
+    /// Whether a 置顶 move wants settings written right now instead of at the next tick.
+    pub(crate) fn take_save_now(&mut self) -> bool { std::mem::take(&mut self.tpl_save_now) }
 
     /// Shows the saved layout: window count, indicators and their order come back together.
     pub(crate) fn apply_template(&mut self, i: usize) {
@@ -183,7 +203,7 @@ impl Chart {
         let mut act: Option<Act> = None;
         let mut sel = self.tpl_sel;
         egui::Window::new(t("tpl.manager.title")).id(egui::Id::new("tpl-manager")).open(&mut open)
-            .resizable(true).default_size([620.0, 380.0]).show(ctx, |ui| {
+            .resizable(true).default_size([700.0, 380.0]).show(ctx, |ui| {
                 if self.templates.is_empty() {
                     ui.label(RichText::new(t("tpl.empty")).font(prop(12.0)).color(mu()));
                 }
@@ -211,6 +231,7 @@ impl Chart {
                 ui.horizontal(|ui| {
                     let has = sel.is_some();
                     let i = sel.unwrap_or(0);
+                    if kit::button(ui, t("tpl.top"), kit::Look::Secondary, kit::H_SM, Some(60.0), has && i > 0).clicked() { act = Some(Act::Top(i)); }
                     if kit::button(ui, t("tpl.up"), kit::Look::Secondary, kit::H_SM, Some(60.0), has && i > 0).clicked() { act = Some(Act::Up(i)); }
                     if kit::button(ui, t("tpl.down"), kit::Look::Secondary, kit::H_SM, Some(60.0), has && i + 1 < self.templates.len()).clicked() { act = Some(Act::Down(i)); }
                     if kit::button(ui, t("tpl.rename"), kit::Look::Secondary, kit::H_SM, Some(60.0), has).clicked() { act = Some(Act::Rename(i)); }
@@ -245,6 +266,7 @@ impl Chart {
                 }
                 Act::Up(i) => if i > 0 { self.templates.swap(i, i - 1); self.tpl_sel = Some(i - 1); },
                 Act::Down(i) => if i + 1 < self.templates.len() { self.templates.swap(i, i + 1); self.tpl_sel = Some(i + 1); },
+                Act::Top(i) => self.top_template(i),
             }
         }
         if !open { self.tpl_win = false; }
@@ -264,6 +286,25 @@ mod tests {
         assert_eq!(fit_count(&[100.0, 60.0], 40.0, 8.0), 0);
         // nothing to fold
         assert_eq!(fit_count(&[], 0.0, 8.0), 0);
+    }
+
+    #[test]
+    fn move_to_top_pulls_a_template_to_the_front_and_keeps_the_rest_in_order() {
+        let mut c = Chart::default();
+        for n in ["a", "b", "c", "d"] {
+            c.templates.push(Template { name: n.into(), panes: vec![], scripts: vec![], order: vec![], main: None, main_on: false });
+        }
+        c.top_template(2);
+        let names: Vec<&str> = c.templates.iter().map(|tp| tp.name.as_str()).collect();
+        assert_eq!(names, ["c", "a", "b", "d"]);
+        assert_eq!(c.tpl_sel, Some(0));
+        assert!(c.take_save_now(), "置顶 asks for the settings to be written now");
+        // the first is already on top, and an index past the end changes nothing
+        c.top_template(0);
+        assert_eq!(c.templates.iter().map(|tp| tp.name.as_str()).collect::<Vec<_>>(), ["c", "a", "b", "d"]);
+        c.top_template(9);
+        assert_eq!(c.templates.len(), 4);
+        assert!(!c.take_save_now(), "a no-op move asks for no write");
     }
 
     #[test]
