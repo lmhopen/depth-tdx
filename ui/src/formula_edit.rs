@@ -521,6 +521,9 @@ mod tests {
         assert!(e.contains("line"), "the message names the line: {e}");
     }
 
+    // the GBK clipboard repair is Windows-only (`gbk_to_utf8` is a no-op elsewhere): on Linux and
+    // macOS the test would assert a repair the platform does not do
+    #[cfg(windows)]
     #[test]
     fn a_gbk_paste_is_repaired() {
         // 通达信 clips "标准" (GBK B1 EA D7 BC) as the code points ±è×¼
