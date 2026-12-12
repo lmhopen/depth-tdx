@@ -21,6 +21,7 @@ mod kbd;
 mod tray;
 mod native;
 mod hunter;
+mod indices;
 mod script;
 mod tdx;
 mod tdx_library;
@@ -399,6 +400,8 @@ pub struct App {
     account: account::AccountPanel,
     /// the Hunter page (title bar pill after the markets) and its rules, persisted
     hunter: hunter::HunterView,
+    /// the 指数 page (the last title bar pill): Eastmoney quotes and candles of four world indices
+    indices_open: bool,
 }
 
 /// Cell rects of a chart layout: "2" side by side, "2v" stacked, "3" one left and two right,
@@ -495,8 +498,9 @@ impl App {
             route: st.route.clone().unwrap_or_default(), pending_base: None, pending_mode: None, pending_restart: false,
             layout, cell: st.cell.unwrap_or(0), others: st.charts.unwrap_or_default(), fills_key: Default::default(), log_seen: now_ms(), fill_seen: 0,
             st: (Default::default(), Instant::now(), true), order: Default::default(), hot_trade: vec![], venue_toggle: None, coins_preloaded: false, order_panel: st.order_panel.unwrap_or(true), top: Default::default(), venue_pages: Default::default(),
-            account: Default::default(), hunter, feeds: HashMap::new(), pick_cell: None,
+            account: Default::default(), hunter, feeds: HashMap::new(), pick_cell: None, indices_open: env("T1_INDICES").is_some(),
         };
+        indices::start(cc.egui_ctx.clone());
         // T1_CELLS=ETH,SOL,...: the other cells' symbols in slot order (screenshots)
         if let Some(c) = env("T1_CELLS") {
             let n = layout_cells(&app.layout, egui::Rect::NOTHING).len();
@@ -530,7 +534,7 @@ impl App {
                 self.coins_preloaded = true;
             }
             // the Hunter page is about every coin: no coin picker and no headline price there
-            let hunting = self.hunter.open;
+            let hunting = self.hunter.open || self.indices_open;
             if !hunting {
                 // a cell's pair button opened it: the pick goes to that cell
                 let cell = self.pick_cell.and_then(|k| self.others.iter().find(|o| o.0 == k)).map(|o| o.1.sym.clone()).filter(|s| !s.is_empty());
@@ -542,11 +546,12 @@ impl App {
                 }
                 if !self.picker.open { self.pick_cell = None; }
             }
-            // the markets, then the Hunter page (not a market: the chart keeps its market under it)
-            let names: Vec<&str> = MODES.iter().map(|(_, k)| t(k)).chain([t("mode.hunter")]).collect();
-            let sel = if self.hunter.open { MODES.len() } else { MODES.iter().position(|(m, _)| *m == self.mode).unwrap_or(0) };
+            // the markets, then the Hunter and 指数 pages (not markets: the chart keeps its market under them)
+            let names: Vec<&str> = MODES.iter().map(|(_, k)| t(k)).chain([t("mode.hunter"), t("mode.indices")]).collect();
+            let sel = if self.indices_open { MODES.len() + 1 } else if self.hunter.open { MODES.len() } else { MODES.iter().position(|(m, _)| *m == self.mode).unwrap_or(0) };
             match top::pills(ui, "modes", &names, sel, 26.0, 13.0) {
-                Some(i) if i == MODES.len() => self.hunter.open = true,
+                Some(i) if i == MODES.len() => { self.hunter.open = true; self.indices_open = false; }
+                Some(i) if i == MODES.len() + 1 => { self.indices_open = true; self.hunter.open = false; }
                 Some(i) => *new_mode = Some(MODES[i].0),
                 None => {}
             }
@@ -1229,7 +1234,7 @@ impl App {
         // live data does not request repaints itself: this timer is the chart / book refresh rate.
         // 30 Hz while focused (10 Hz read as a stuttering, late candle), 10 Hz in the background.
         // The Hunter page shows no chart or book: once a second (its clock), the scanner repaints on new rows
-        let hunting = self.hunter.open;
+        let hunting = self.hunter.open || self.indices_open;
         ctx.request_repaint_after(Duration::from_millis(if hunting { 1000 } else if focused { 33 } else { 100 }));
         let scan = self.prefs.hunter;
         if self.eng.hunter_on() != scan { self.eng.set_hunter(scan, &ctx); }
@@ -1426,7 +1431,9 @@ impl App {
             self.alerts_tick(&a);
             self.tray_tick(&ctx, &a);
             egui::CentralPanel::default().frame(card(10)).show(ui, |ui| {
-                if hunting {
+                if self.indices_open {
+                    indices::show(ui);
+                } else if hunting {
                     // a coin picked there (row or alert line) opens in Perpetual, on 5 minute bars with the OI and funding panes
                     if let Some(b) = self.hunter.show(ui, &self.eng.hunt, self.eng.hunter_on(), &self.eng.off) {
                         if b != self.eng.base { self.pending_base = Some(b); }
@@ -1463,8 +1470,8 @@ impl App {
             if switched || self.book.src.is_some_and(|e| self.eng.off.contains(&e)) { self.book.src = None; }
             self.rate = (Instant::now(), 0, 0.0);
         }
-        // a market chosen (pill, hotkey, command, a Hunter row) leaves the Hunter page
-        if let Some(m) = new_mode { self.mode = m; self.eng.ensure(m); self.hunter.open = false; }
+        // a market chosen (pill, hotkey, command, a Hunter row) leaves the Hunter and 指数 pages
+        if let Some(m) = new_mode { self.mode = m; self.eng.ensure(m); self.hunter.open = false; self.indices_open = false; }
         // T1_SETTINGS=<tab>: open the settings dialog once (screenshots)
         if let Some(n) = std::env::var("T1_SETTINGS").ok().and_then(|s| s.parse().ok()) { if !self.shot_sent && self.started.elapsed().as_secs() < 2 { self.settings.open_tab(n); } }
         // T1_FORMULA=1 opens the formula manager; =2 also selects the first indicator and previews it (screenshots)

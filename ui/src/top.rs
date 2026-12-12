@@ -386,7 +386,9 @@ pub fn pills(ui: &mut Ui, id: &str, labels: &[&str], sel: usize, h: f32, size: f
         let on = i == sel;
         let k = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.15);
         let hv = ui.ctx().animate_bool_with_time(resp.id.with("hv"), resp.hovered() && !on, 0.1);
-        let col = lerp(mu(), fg_strong(), k.max(hv * 0.7));
+        // a light theme turns the selected thumb white; the TDX skin keeps light-palette text, which would vanish on it
+        let strong = if on && light() { Color32::from_rgb(0x26, 0x26, 0x26) } else { fg_strong() };
+        let col = lerp(mu(), strong, k.max(hv * 0.7));
         ui.painter().text(cell.center(), Align2::CENTER_CENTER, *t, if on { prop_s(size) } else { prop_m(size) }, if en { col } else { col.gamma_multiply(0.5) });
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on { out = Some(i); }
     }

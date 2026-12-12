@@ -574,3 +574,14 @@ set.hunter_desc = Scans every venue's all-symbol tickers in the background for t
 note.title = Notes
 note.slot = Note
 note.hint = Thoughts on this coin; another coin has its own set
+
+mode.indices = Indices
+ind.title = Global indices
+ind.src = Source: Eastmoney, refreshed every ~10 s
+ind.ndx = Nasdaq
+ind.hsi = Hang Seng
+ind.sensex = BSE Sensex
+ind.vn = Vietnam HOSE
+ind.day = Daily
+ind.loading = Loading quotes…
+ind.fail = Quote fetch failed

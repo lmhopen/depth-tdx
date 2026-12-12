@@ -573,3 +573,14 @@ set.hunter_desc = 在后台扫描各交易所的全币种行情，供猎庄页�
 note.title = 便签
 note.slot = 便签
 note.hint = 记录这个币种的想法；切换币种后是新的一组
+
+mode.indices = 指数
+ind.title = 国际指数
+ind.src = 数据：东方财富，约 10 秒刷新
+ind.ndx = 纳斯达克
+ind.hsi = 恒生指数
+ind.sensex = 印度孟买 SENSEX
+ind.vn = 越南胡志明
+ind.day = 日线
+ind.loading = 正在拉取行情…
+ind.fail = 行情拉取失败
