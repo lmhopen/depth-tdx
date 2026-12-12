@@ -48,7 +48,7 @@ jobs:
       - name: Bundle (macOS)
         if: matrix.name == 'macos'
         run: |
-          APP=dist/Depth.app scripts/bundle.sh
+          APP=dist/Depth.app bash scripts/bundle.sh
           ditto -c -k --keepParent dist/Depth.app dist/${{ matrix.asset }}
 
       - name: Build (Windows)
