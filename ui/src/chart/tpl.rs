@@ -110,8 +110,18 @@ impl Chart {
     /// the match, so a name only stays lit while it still describes the chart.
     pub(crate) fn active_template(&self) -> Option<usize> {
         self.templates.iter().position(|tp| {
-            tp.panes == self.panes && tp.scripts == self.scripts && tp.order == self.pane_order
-                && tp.main == self.main_ind && tp.main_on == self.main_ind_on
+            // `apply_template` moves a `{主图}` formula out of the script list into the main slot;
+            // compare that same layout, or such a template never lights up / checks after a click
+            let (mut scripts, mut main, mut main_on) = (tp.scripts.clone(), tp.main.clone(), tp.main_on);
+            if let Some(over) = scripts.iter().find(|s| crate::script::draws_on_main(s)).cloned() {
+                scripts.retain(|s| *s != over);
+                if main.is_none() { (main, main_on) = (Some(over), true); }
+            }
+            // `show()` pushes built-in panes added after a layout was saved, all switched off: compare
+            // the panes the chart actually draws, or an old template never lights up after a click
+            let drawn = |ps: &[(Pane, bool)]| -> Vec<Pane> { ps.iter().filter(|(_, on)| *on).map(|(p, _)| *p).collect() };
+            drawn(&tp.panes) == drawn(&self.panes) && scripts == self.scripts && tp.order == self.pane_order
+                && main == self.main_ind && main_on == self.main_ind_on
         })
     }
 
@@ -308,6 +318,20 @@ mod tests {
     }
 
     #[test]
+    fn an_old_template_still_lights_when_the_program_added_an_off_pane_since_it_was_saved() {
+        let mut c = Chart::default();
+        c.templates.push(Template { name: "t".into(), panes: vec![(Pane::Vol, true)], scripts: vec![], order: vec![], main: None, main_on: false });
+        c.apply_template(0);
+        assert_eq!(c.active_template(), Some(0));
+        // `show()` pushes the built-in panes a saved layout predates, all off
+        c.panes.push((Pane::Fear, false));
+        assert_eq!(c.active_template(), Some(0), "an off pane the template never knew about is not a change");
+        // switching it on is a different layout
+        c.panes.last_mut().unwrap().1 = true;
+        assert_eq!(c.active_template(), None);
+    }
+
+    #[test]
     fn applying_a_template_puts_an_over_the_candles_formula_back_in_the_main_slot() {
         let Some((stem, ..)) = crate::script::tdx_list().into_iter().find(|s| s.3) else { return };
         let mut c = Chart::default();
@@ -318,6 +342,7 @@ mod tests {
         assert!(c.main_ind_on);
         assert!(!c.scripts.contains(&stem), "{:?}", c.scripts);
         assert!(c.scripts.contains(&"gone".to_string()));
+        assert_eq!(c.active_template(), Some(0), "the template just applied is the lit one");
     }
 
     #[test]
