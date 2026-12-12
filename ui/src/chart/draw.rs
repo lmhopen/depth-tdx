@@ -171,6 +171,8 @@ impl Chart {
     fn drawing_menu(&mut self, ui: &Ui, resp: &egui::Response, sound: String) {
         // 主图指标 commands wait until the menu's borrows end (they touch the whole chart)
         let mut ind_act: Option<&'static str> = None;
+        // a 便签 row picked in the submenu, applied after the menu's borrows end
+        let mut note_pick: Option<usize> = None;
         // the current indicator (a {主图} script included), read before the menu borrows the chart
         let has_main = self.main_stem().is_some();
         // the right-click menu (egui's menu popup, so the sound submenu does not close it); it carries
@@ -252,6 +254,13 @@ impl Chart {
                             if menu_row(ui, false, t("main.ind.edit"), None).clicked() { ind_act = Some("edit"); ui.close(); }
                         });
                         menu_sep(ui);
+                        // 便签: the ten scratch notes of this symbol
+                        ui.menu_button(t("note.title"), |ui| {
+                            menu_rows(ui, 220.0);
+                            let notes = self.notes.get(&self.base_unit).cloned().unwrap_or_default();
+                            if let Some(n) = Self::note_rows(ui, &notes, self.note_edit) { note_pick = Some(n); }
+                        });
+                        menu_sep(ui);
                         if ui.button(format!("{}  {}", t("alert.add_at"), fmt_px(px))).clicked() {
                             let mut d = Drawing::new(Tool::HLine, (ts, px), (ts, px));
                             d.meta = Some(sound.clone());
@@ -268,6 +277,7 @@ impl Chart {
             if del { if let Some((Menu::Drawing(i, _), _, _)) = self.menu { if i < list.len() { list.remove(i); } } }
             if !open || del { self.menu = None; }
         }
+        if let Some(n) = note_pick { self.note_edit = Some(n); }
         match ind_act {
             Some("pick") => self.ind_pick = Some(super::main_ind::IndPick::Main),
             Some("toggle") => self.toggle_main_ind(),

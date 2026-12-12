@@ -569,3 +569,7 @@ hun.op_runup = 7 天累计涨幅 {}%
 set.hunter = 猎庄扫描
 set.hunter_notify = Hunter 系统通知
 set.hunter_desc = 在后台扫描各交易所的全币种行情，供猎庄页面和提醒使用；每个交易所最多每 15 秒一次请求。关闭后断开其连接。
+
+note.title = 便签
+note.slot = 便签
+note.hint = 记录这个币种的想法；切换币种后是新的一组

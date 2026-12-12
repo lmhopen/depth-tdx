@@ -570,3 +570,7 @@ hun.op_runup = 7-day run-up of {}%
 set.hunter = Hunter scanner
 set.hunter_notify = Hunter system notifications
 set.hunter_desc = Scans every venue's all-symbol tickers in the background for the Hunter page and its alerts, one request per venue at most every 15 s. Off closes its connections.
+
+note.title = Notes
+note.slot = Note
+note.hint = Thoughts on this coin; another coin has its own set

@@ -281,6 +281,7 @@ impl Chart {
         let on = match pn { Pane::Script(_) => false, p => self.panes.iter().find(|(q, _)| *q == p).is_some_and(|(_, on)| *on) };
         let mut open = true;
         let mut act: Option<&'static str> = None;
+        let mut note_pick: Option<usize> = None;
         egui::Popup::menu(resp).id(ui.id().with("pane_menu")).at_position(at).open_bool(&mut open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             menu_rows(ui, 220.0);
@@ -306,10 +307,18 @@ impl Chart {
                 if menu_row(ui, false, t("main.ind.edit"), None).clicked() { act = Some("edit"); ui.close(); }
             });
             menu_sep(ui);
+            // 便签: the ten scratch notes of this symbol
+            ui.menu_button(t("note.title"), |ui| {
+                menu_rows(ui, 220.0);
+                let notes = self.notes.get(&self.base_unit).cloned().unwrap_or_default();
+                if let Some(n) = Self::note_rows(ui, &notes, self.note_edit) { note_pick = Some(n); }
+            });
+            menu_sep(ui);
             if ui.button(t("replay.from_here")).clicked() { self.replay = Some(Replay::new(Some(ts), ui.input(|i| i.time))); ui.close(); }
             if ui.button(t("chart.reset")).clicked() { self.reset_req = true; ui.close(); }
         });
         if !open { self.pane_menu = None; }
+        if let Some(n) = note_pick { self.note_edit = Some(n); }
         match act {
             Some("pick") => self.ind_pick = Some(IndPick::Pane(id)),
             Some("toggle") => self.toggle_pane(pn),

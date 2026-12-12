@@ -55,6 +55,9 @@ impl Chart {
         if tb_button(ui, t("replay.title"), if self.replay.is_some() { Tb::Tint } else { Tb::Ghost }, 0, false).on_hover_text(super::l("Bar replay: pick a bar, then play forward")).clicked() {
             self.replay = if self.replay.is_some() { None } else { Some(Replay::new(None, 0.0)) };
         }
+        // 便签: the ten scratch notes of the symbol on screen
+        let nb = tb_button(ui, t("note.title"), Tb::Ghost, 0, true).on_hover_text(t("note.hint"));
+        egui::Popup::menu(&nb).show(|ui| self.notes_menu(ui));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             // the drawing tools on one subtle strip; the everyday ones as buttons, the rest behind "⋯"

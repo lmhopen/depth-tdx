@@ -21,6 +21,7 @@ use charting::layout::{place, try_place};
 mod levels;
 mod liq;
 mod main_ind;
+mod notes;
 mod pane;
 mod plot;
 mod toolbar;
@@ -313,6 +314,10 @@ pub struct Chart {
     #[serde(skip)] tpl_name: String,
     /// a list move (置顶) that must reach settings.json on this frame, not at the next one-second tick
     #[serde(skip)] tpl_save_now: bool,
+    /// 便签: ten scratch notes per symbol (base, e.g. "BTC"), persisted with the chart
+    #[serde(default)] notes: std::collections::BTreeMap<String, Vec<String>>,
+    /// the open 便签 editor's slot (0..9), not persisted
+    #[serde(skip)] note_edit: Option<usize>,
 }
 
 /// Defaults: an order-flow set. Heatmap + liquidity walls (where size rests), VWAP with bands and the
@@ -325,6 +330,7 @@ impl Default for Chart {
             tf: 1, src: None, heat: true, liqmap: false, liq: LiqCache::default(), view: charting::Chart::default(), reset_req: false, auto_req: false, bar_w: 7.0, cache: HeatCache::default(), walls_at: Default::default(),
             drawings: Default::default(), tool: None, pending: vec![], pending_zone: None, hot: None, drag: None, committed: None, undo: vec![], redo: vec![], menu: None, replay: None, alert_px: Default::default(), fired: vec![], toast: None, multi: false, sym: String::new(), pick: false, pick_rect: Rect::NOTHING, line_hot: None, line_drag: None, pending_move: None, actions: vec![], confirm: true, trading: false, equity: None, amends: false, skin: false, risk_pct: 1.0, layout: "1".into(), layout_req: None, scripts: vec![], script_out: vec![], main_ind: None, main_ind_on: true, overlay_tmp: vec![], ind_params: Default::default(), main_out: None, overlay_out: vec![], ind_pick: None, ind_search: String::new(), ind_win: None, pane_menu: None, pane_list: vec![], pane_order: vec![], pane_count_req: None, panic_line: vec![], panic_key: (0, 0), fng_hist: vec![], templates: vec![], tpl_win: false, tpl_rename: None, tpl_sel: None, tpl_name: String::new(), tpl_save_now: false, ind: Ind::default(), hide: false, alert_sound: "depth:chime".into(), ma: false, mas: default_mas(), magnet: true, sr: true, walls: true, mark: true, breakouts: true, vwap: true, bb: false, fp: false, fp_style: 0, whales: false, fills_on: true, algos: true, whale_usd: 100_000.0, cone: false, poly: false, odds: vec![], mark_ex: None, style: 2, lines: vec![], wants_options: false, fills: vec![], base_unit: String::new(), scale: Scale::Linear,
             panes: vec![(Pane::Vol, true), (Pane::Cvd, true), (Pane::Oi, true), (Pane::Funding, false), (Pane::Basis, false), (Pane::Ls, false), (Pane::Premium, false), (Pane::Ofi, false), (Pane::BookFlow, false), (Pane::Rsi, false), (Pane::Macd, false), (Pane::Delta, false), (Pane::Iv, false), (Pane::Skew, false), (Pane::Fear, false)],
+            notes: Default::default(), note_edit: None,
             pane_h: vec![], pane_tops: vec![], pane_drag: None, pane_zoom: vec![], pane_shift: vec![], pane_zoom_drag: None, pane_pan: None, pane_rects: vec![], line_hits: vec![], line_lock: None,
         }
     }
@@ -700,10 +706,11 @@ impl Chart {
             }
         }
         self.wants_options = self.panes.iter().any(|(p, on)| *on && matches!(p, Pane::Iv | Pane::Skew));
+        // the symbol the 便签 list edits (the toolbar draws before the bars have loaded)
+        self.base_unit = base.to_string();
         self.toolbar(ui, a, smarket, base);
         // the 主图指标 dialogs work while the bars are still loading, and a tuned value applies this frame
         self.ind_dialogs(ui, smarket);
-        self.base_unit = base.to_string();
         let Some((raw, bars, loading_tf, now, next_t, live)) = self.load_bars(ui, a, smarket) else { return };
 
         let mut panes: Vec<Pane> = self.panes.iter().filter(|(p, on)| *on && (!p.perp_only() || smarket == Market::Perp)).map(|(p, _)| *p).collect();
@@ -819,6 +826,8 @@ impl Chart {
         if let Some((plot, fr, hover_t)) = replay_at { self.replay_ui(ui, &r.response, plot, &fr, hover_t, next_t, now); }
         // 副图指标: the sub-pane's right-click menu (opened by `Ov::pane` above)
         self.pane_menu_ui(ui, &r.response);
+        // the open 便签 editor (a window over the chart)
+        self.note_window(ui.ctx());
     }
 
     /// The sub-panes' heights for a chart of `n` panes: what was dragged and saved, shrunk together when
