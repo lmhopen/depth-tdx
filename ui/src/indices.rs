@@ -12,12 +12,15 @@ use depth::agg::{Agg, Bar, Series, TfSet};
 use depth::Market;
 use eframe::egui::{self, Align2, RichText, Sense, Ui, Vec2};
 
-/// Eastmoney secid, the name's i18n key and the symbol the chart (notes, drawings) keys on.
-const LIST: [(&str, &str, &str); 4] = [
-    ("100.NDX", "ind.ndx", "NDX"),
-    ("100.HSI", "ind.hsi", "HSI"),
-    ("100.SENSEX", "ind.sensex", "SENSEX"),
-    ("100.VNINDEX", "ind.vn", "VNINDEX"),
+/// Eastmoney secid, the name's i18n key, the symbol the chart (notes, drawings) keys on, and the
+/// Yahoo ticker for the long history (its daily line is the fallback when Eastmoney's kline path is
+/// dropped by the network; empty where Yahoo has none). `100.NDX` on Eastmoney is the Nasdaq
+/// Composite, hence `^IXIC` — the same index, so the two sources share a scale.
+const LIST: [(&str, &str, &str, &str); 4] = [
+    ("100.NDX", "ind.ndx", "NDX", "%5EIXIC"),
+    ("100.HSI", "ind.hsi", "HSI", "%5EHSI"),
+    ("100.SENSEX", "ind.sensex", "SENSEX", "%5EBSESN"),
+    ("100.VNINDEX", "ind.vn", "VNINDEX", ""),
 ];
 /// Eastmoney klt: 1, 5, 15, 60 minutes and 101 days.
 const KLT: [u32; 5] = [1, 5, 15, 60, 101];
@@ -68,6 +71,9 @@ pub fn select(i: usize) {
     }
 }
 
+/// The index the page is showing.
+pub fn sel() -> usize { view().lock().unwrap().sel }
+
 /// The index's last price and day change, while the quotes are fresh.
 pub fn last_quote(i: usize) -> Option<(f64, f64)> {
     let q = view().lock().unwrap().quotes.get(i.min(LIST.len() - 1)).cloned()?;
@@ -90,6 +96,15 @@ struct Quote {
     pct: f64,
 }
 
+/// The long history fetched from Yahoo for one index, kept between polls (daily bars rarely
+/// change, and the request is slow).
+struct Hist {
+    key: usize,
+    at: Instant,
+    day: Vec<Bar>,
+    h60: Vec<Bar>,
+}
+
 /// One index's klines, as fed to the chart's `Agg`.
 struct Loaded {
     key: usize,
@@ -109,11 +124,15 @@ struct View {
     /// the chart's data source for `sel` (built from `bars`)
     agg: Agg,
     quotes_at: Option<Instant>,
+    /// the bars came from the intraday trend, not the (blocked) kline path
+    fallback: bool,
+    /// Yahoo's daily / hourly history for `sel`, so the chart is not left with the trend's five days
+    hist: Option<Hist>,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { quotes: vec![Quote::default(); LIST.len()], sel: 0, err: None, bars: None, agg: Agg::default(), quotes_at: None }
+        View { quotes: vec![Quote::default(); LIST.len()], sel: 0, err: None, bars: None, agg: Agg::default(), quotes_at: None, fallback: false, hist: None }
     }
 }
 
@@ -156,14 +175,74 @@ async fn quote(secid: &str) -> anyhow::Result<Quote> {
     Ok(Quote { last: px("f43"), pct: d["f170"].as_f64().unwrap_or(0.0) / 100.0 })
 }
 
+/// One index's klines for `tf`, from the start of the available history: the daily line goes back
+/// to the index's listing, the intraday ones as far as the endpoint keeps (the server caps each
+/// request itself, so an over-large `lmt` only means "everything there is").
 async fn kline(secid: &str, tf: u32) -> anyhow::Result<Vec<Bar>> {
-    let n = if tf >= 101 { 2000 } else { 1200 };
-    let url = format!("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={secid}&klt={tf}&fqt=1&lmt={n}&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57&ut={UT}");
+    let n = if tf >= 101 { 100_000 } else { 20_000 };
+    let url = format!("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={secid}&klt={tf}&fqt=1&lmt={n}&beg=0&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57&ut={UT}");
     let j = depth::ws::get_json(&url).await?;
     let Some(list) = j["data"]["klines"].as_array() else { anyhow::bail!("no klines") };
+    let out = rows(list);
+    if out.is_empty() { anyhow::bail!("no klines"); }
+    Ok(out)
+}
+
+/// The intraday trend: five days of 1-minute bars, for networks where the kline path is dropped
+/// (a TLS reset after the request: the quote and trend paths still answer).
+async fn trends(secid: &str) -> anyhow::Result<Vec<Bar>> {
+    let url = format!("https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid={secid}&ndays=5&iscr=0&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57&ut={UT}");
+    let j = depth::ws::get_json(&url).await?;
+    let Some(list) = j["data"]["trends"].as_array() else { anyhow::bail!("no trends") };
+    let out = rows(list);
+    if out.is_empty() { anyhow::bail!("no trends"); }
+    Ok(out)
+}
+
+/// Yahoo Finance bars: `chart.result[0]` holds `timestamp` plus parallel open/high/low/close/volume
+/// arrays with nulls where the market did not trade. Daily bars are floored to 00:00 UTC like the
+/// Eastmoney dates, so a daily bucket stays on its own date.
+async fn yahoo(sym: &str, range: &str, interval: &str, daily: bool) -> anyhow::Result<Vec<Bar>> {
+    if sym.is_empty() { anyhow::bail!("no history source"); }
+    let url = format!("https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range={range}&interval={interval}");
+    let j = depth::ws::get_json_slow(&url, 40).await?;
+    let r = &j["chart"]["result"][0];
+    let Some(ts) = r["timestamp"].as_array() else { anyhow::bail!("no history") };
+    let q = &r["indicators"]["quote"][0];
+    let mut out = Vec::with_capacity(ts.len());
+    for (k, t) in ts.iter().enumerate() {
+        let Some(sec) = t.as_i64() else { continue };
+        let f = |key: &str| q[key][k].as_f64();
+        let (Some(o), Some(h), Some(l), Some(c)) = (f("open"), f("high"), f("low"), f("close")) else { continue };
+        if [o, h, l, c].iter().any(|x| *x <= 0.0) { continue; }
+        let t = if daily { sec.div_euclid(86_400) * 86_400_000 } else { sec * 1000 };
+        out.push(Bar { t, o, h, l, c, vol: f("volume").unwrap_or(0.0).max(0.0), ..Default::default() });
+    }
+    if out.is_empty() { anyhow::bail!("no history"); }
+    Ok(out)
+}
+
+/// The index's ten-year daily line and two years of hourly bars, fetched at most every 30 minutes
+/// (a failed fetch is cached too, so a blocked host is not retried on every poll).
+async fn hist(sel: usize) -> Option<(Vec<Bar>, Vec<Bar>)> {
+    let cached = {
+        let v = view().lock().unwrap();
+        v.hist.as_ref().filter(|h| h.key == sel && h.at.elapsed() < Duration::from_secs(1800)).map(|h| (h.day.clone(), h.h60.clone()))
+    };
+    if let Some(h) = cached { return Some(h); }
+    let sym = LIST[sel.min(LIST.len() - 1)].3;
+    if sym.is_empty() { return None; }
+    let (day, h60) = tokio::join!(yahoo(sym, "10y", "1d", true), yahoo(sym, "2y", "60m", false));
+    let day = day.unwrap_or_default();
+    let h60 = h60.unwrap_or_default();
+    view().lock().unwrap().hist = Some(Hist { key: sel, at: Instant::now(), day: day.clone(), h60: h60.clone() });
+    Some((day, h60))
+}
+
+/// Eastmoney rows: time (or date), open, close, high, low, volume, amount.
+fn rows(list: &[serde_json::Value]) -> Vec<Bar> {
     let mut out = Vec::with_capacity(list.len());
     for s in list {
-        // time (or date), open, close, high, low, volume, amount
         let p: Vec<&str> = s.as_str().unwrap_or("").split(',').collect();
         if p.len() < 6 { continue; }
         let Some(t) = epoch(p[0]) else { continue };
@@ -172,8 +251,7 @@ async fn kline(secid: &str, tf: u32) -> anyhow::Result<Vec<Bar>> {
         if [o, h, l, c].iter().any(|x| !x.is_finite() || *x <= 0.0) { continue; }
         out.push(Bar { t, o, h, l, c, vol: f(5).max(0.0), ..Default::default() });
     }
-    if out.is_empty() { anyhow::bail!("no klines"); }
-    Ok(out)
+    out
 }
 
 /// Minutes on a date (H. Hinnant's days_from_civil).
@@ -253,6 +331,33 @@ async fn poll_bars(sel: usize) -> bool {
         }
     }
     if out.m1.is_empty() || out.day.is_empty() {
+        // the kline path is dropped on some networks; the intraday trend still answers, so build
+        // every interval from its 1-minute bars (about five days) instead of leaving the chart empty
+        let mut used = false;
+        match trends(secid).await {
+            Ok(m1) => {
+                // the longer of the two 1-minute series is the base for every interval
+                let base = std::mem::take(&mut out.m1);
+                let base = if m1.len() > base.len() { m1 } else { base };
+                out.m5 = crate::chart::resample(&base, 5);
+                out.m15 = crate::chart::resample(&base, 15);
+                out.m60 = crate::chart::resample(&base, 60);
+                out.day = crate::chart::resample(&base, 1440);
+                out.m1 = base;
+                err = None;
+            }
+            Err(e) => if err.is_none() { err = Some(format!("{e:#}")); },
+        };
+    }
+    // the kline path is dropped on some networks: the trend above only holds about five days, so
+    // take the daily line and the hourly bars from Yahoo when the Eastmoney ones are short
+    if out.day.len() < 500 {
+        if let Some((day, h60)) = hist(sel).await {
+            if day.len() > out.day.len() { out.day = day; }
+            if h60.len() > out.m60.len() { out.m60 = h60; }
+        }
+    }
+    if out.m1.is_empty() || out.day.is_empty() {
         let mut v = view().lock().unwrap();
         v.err = err;
         return false;
@@ -267,48 +372,63 @@ async fn poll_bars(sel: usize) -> bool {
     true
 }
 
-/// The 指数 page: the quote cards, then the market chart fed by the selected index's bars.
-pub fn show(ui: &mut Ui, ch: &mut crate::chart::Chart) {
-    let mut v = view().lock().unwrap();
-    let (quotes, sel, err) = (v.quotes.clone(), v.sel, v.err.clone());
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(t("ind.title")).font(prop(15.0)).color(fg_strong()));
-        ui.label(RichText::new(t("ind.src")).font(prop(11.0)).color(mu()));
-    });
-    ui.add_space(8.0);
+/// The title bar's index list, at the left end of the tab row where the perp page has its pair
+/// button: the index on screen, and a popup with every index, its last price and day change.
+pub fn menu(ui: &mut Ui) -> Option<usize> {
+    let (sel, quotes) = { let v = view().lock().unwrap(); (v.sel, v.quotes.clone()) };
+    let name = title(sel);
+    let g = ui.painter().layout_no_wrap(name.to_string(), prop_s(14.0), fg_strong());
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(10.0 + g.size().x + 8.0 + 10.0 + 10.0, 30.0), Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let hv = ui.ctx().animate_bool_with_time(resp.id.with("hv"), resp.hovered() || open, 0.1);
+    let p = ui.painter();
+    p.rect(r, kit::rad() + 1, lerp(panel2(), hl(), hv), egui::Stroke::new(1.0, lerp(line(), edge(), hv)), egui::StrokeKind::Inside);
+    p.galley(egui::pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g.clone(), fg_strong());
+    // chevron, flipped while the list is open
+    let c = egui::pos2(r.left() + 10.0 + g.size().x + 13.0, r.center().y);
+    let (w, h) = (3.0, if open { -1.5 } else { 1.5 });
+    p.add(egui::Shape::line(vec![c + Vec2::new(-w, -h), c + Vec2::new(0.0, h), c + Vec2::new(w, -h)], egui::Stroke::new(1.5, lerp(mu(), fg(), hv))));
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let mut pick = None;
-    ui.horizontal(|ui| {
-        let w = ((ui.available_width() - 24.0) / LIST.len() as f32).max(150.0);
-        for (i, (_, key, _)) in LIST.iter().enumerate() {
-            if card(ui, t(*key), &quotes[i], i == sel, w).clicked() { pick = Some(i); }
-        }
-    });
-    if let Some(i) = pick.filter(|i| *i != v.sel) {
-        // the chart's data is replaced below on the next poll: show it loading meanwhile
-        v.sel = i;
-        v.agg = Agg::default();
-        ch.reset_view();
-    }
-    if let Some(e) = err {
-        ui.add_space(4.0);
+    egui::Popup::from_toggle_button_response(&resp)
+        .frame(crate::top::popup_frame(ui, 4))
+        .align(egui::RectAlign::BOTTOM_START)
+        .gap(4.0)
+        .width(250.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
+            ui.set_min_width(242.0);
+            ui.set_max_width(242.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, (_, key, ..)) in LIST.iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::click());
+                let on = i == sel;
+                let p = ui.painter();
+                if resp.hovered() || on { p.rect_filled(r, kit::rad(), if on { hl() } else { hl().gamma_multiply(0.7) }); }
+                let cy = r.center().y;
+                let q = &quotes[i];
+                let (txt, col) = if q.last <= 0.0 { ("—".to_string(), mu()) } else { (format!("{:+.2}%", q.pct), if q.pct >= 0.0 { up() } else { dn() }) };
+                p.text(egui::pos2(r.right() - 10.0, cy), Align2::RIGHT_CENTER, &txt, prop(11.5), col);
+                let cw = p.layout_no_wrap(txt, prop(11.5), col).size().x;
+                p.text(egui::pos2(r.right() - 18.0 - cw, cy), Align2::RIGHT_CENTER, fmt_px(q.last), mono(12.0), fg());
+                p.text(egui::pos2(r.left() + 10.0, cy), Align2::LEFT_CENTER, t(*key), if on { prop_s(12.5) } else { prop(12.5) }, if on { fg_strong() } else { fg() });
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { pick = Some(i); }
+            }
+        });
+    pick
+}
+
+/// The 指数 page: the market chart fed by the selected index's bars.
+pub fn show(ui: &mut Ui, ch: &mut crate::chart::Chart) {
+    let v = view().lock().unwrap();
+    if let Some(e) = v.err.clone() {
         ui.label(RichText::new(format!("{}: {e}", t("ind.fail"))).font(prop(11.0)).color(WARN));
+        ui.add_space(4.0);
     }
-    ui.add_space(6.0);
     let base = LIST[v.sel].2;
     ch.idx = true;
     ch.src = None;
     ch.show(ui, &v.agg, Market::Spot, base);
-}
-
-fn card(ui: &mut Ui, name: &str, q: &Quote, on: bool, w: f32) -> egui::Response {    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 58.0), Sense::click());
-    let p = ui.painter();
-    p.rect_filled(r, kit::rad(), panel2());
-    if on { p.rect_stroke(r, kit::rad(), egui::Stroke::new(1.0, accent()), egui::StrokeKind::Inside); }
-    p.text(r.left_top() + Vec2::new(10.0, 8.0), Align2::LEFT_TOP, name, prop(12.0), if on { fg_strong() } else { fg() });
-    p.text(r.left_bottom() + Vec2::new(10.0, -8.0), Align2::LEFT_BOTTOM, fmt_px(q.last), prop(18.0), fg());
-    let (txt, col) = if q.last <= 0.0 { ("—".to_string(), mu()) } else { (format!("{:+.2}%", q.pct), if q.pct >= 0.0 { up() } else { dn() }) };
-    p.text(r.right_bottom() + Vec2::new(-10.0, -9.0), Align2::RIGHT_BOTTOM, txt, prop(12.0), col);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[cfg(test)]

@@ -584,3 +584,4 @@ ind.vn = 越南胡志明
 ind.day = 日线
 ind.loading = 正在拉取行情…
 ind.fail = 行情拉取失败
+ind.fallback = 东财 K 线接口被网络阻断，暂用近 5 天分时合成（代理里给 eastmoney.com 设直连可恢复完整历史）

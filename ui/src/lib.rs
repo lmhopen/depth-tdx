@@ -394,6 +394,8 @@ pub struct App {
     coins_preloaded: bool,
     /// order panel shown (Perp; Cmd-Opt-I or the header button), persisted
     order_panel: bool,
+    /// the book column (order book / Venues / Quant) shown: the header button's second press hides it too
+    book_panel: bool,
     /// header price flash; the book column's Venues / Quant pages
     top: top::TopBar,
     venue_pages: venues::VenuePages,
@@ -500,7 +502,7 @@ impl App {
             shot_sent: false, demo_seeded: false, started: Instant::now(), last_frame: Instant::now(),
             route: st.route.clone().unwrap_or_default(), pending_base: None, pending_mode: None, pending_restart: false,
             layout, cell: st.cell.unwrap_or(0), others: st.charts.unwrap_or_default(), fills_key: Default::default(), log_seen: now_ms(), fill_seen: 0,
-            st: (Default::default(), Instant::now(), true), order: Default::default(), hot_trade: vec![], venue_toggle: None, coins_preloaded: false, order_panel: st.order_panel.unwrap_or(true), top: Default::default(), venue_pages: Default::default(),
+            st: (Default::default(), Instant::now(), true), order: Default::default(), hot_trade: vec![], venue_toggle: None, coins_preloaded: false, order_panel: st.order_panel.unwrap_or(true), book_panel: true, top: Default::default(), venue_pages: Default::default(),
             account: Default::default(), hunter, feeds: HashMap::new(), pick_cell: None, indices_open: env("T1_INDICES").is_some(), idx_view: None,
         };
         indices::start(cc.egui_ctx.clone());
@@ -562,6 +564,12 @@ impl App {
                 }
                 if !self.picker.open { self.pick_cell = None; }
             }
+            // 指数 page: the index list sits where the perp page has its pair button
+            if self.indices_open {
+                if let Some(i) = indices::menu(ui) {
+                    if i != indices::sel() { indices::select(i); self.chart.reset_view(); }
+                }
+            }
             // the markets, then the Hunter and 指数 pages (not markets: the chart keeps its market under them)
             let names: Vec<&str> = MODES.iter().map(|(_, k)| t(k)).chain([t("mode.hunter"), t("mode.indices")]).collect();
             let sel = if self.indices_open { MODES.len() + 1 } else if self.hunter.open { MODES.len() } else { MODES.iter().position(|(m, _)| *m == self.mode).unwrap_or(0) };
@@ -586,7 +594,7 @@ impl App {
                 let tip = l("Show or hide the order panel (Option-Command-I)");
                 if matches!(self.mode, Market::Perp | Market::Spot) {
                     let on = self.order_panel;
-                    if kit::icon_button(ui, 30.0, false, |p, r, c| top::panel_glyph(p, r, c, on)).on_hover_text(tip).clicked() { self.order_panel = !on; }
+                    if kit::icon_button(ui, 30.0, false, |p, r, c| top::panel_glyph(p, r, c, on)).on_hover_text(tip).clicked() { self.cycle_panels(); }
                 } else {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
                     top::panel_glyph(ui.painter(), r, dim().gamma_multiply(0.6), false);
@@ -615,6 +623,13 @@ impl App {
         }
         let w = ui.ctx().content_rect().x_range();
         ui.painter().hline(w, ui.min_rect().bottom() + 0.5, egui::Stroke::new(1.0, line().gamma_multiply(0.7)));
+    }
+    /// The header button and Cmd-Opt-I: first press hides the order panel, the second the book column
+    /// next to it, the third shows both again; and so on.
+    fn cycle_panels(&mut self) {
+        if self.order_panel { self.order_panel = false; }
+        else if self.book_panel { self.book_panel = false; }
+        else { self.order_panel = true; self.book_panel = true; }
     }
     /// Keyboard shortcuts (Settings > Hotkeys). Never while a
     /// text field has focus or a dialog (settings, order confirmation, ...) is open.
@@ -647,7 +662,7 @@ impl App {
                     if b != self.eng.base { self.pending_base = Some(b); }
                     if m != self.mode { self.pending_mode = Some(m); }
                 },
-                Act::OrderPanel => self.order_panel = !self.order_panel,
+                Act::OrderPanel => self.cycle_panels(),
                 // in every mode, never through the order panel; it always asks first
                 Act::Kill => self.account.kill_prompt = true,
                 Act::Picker | Act::PrevFav | Act::NextFav | Act::Star => self.picker.hot.push(a),
@@ -1371,7 +1386,7 @@ impl App {
             }
             self.account = ap;
             a = agg.lock().unwrap();
-            if self.mode != Market::Option && !hunting {
+            if self.mode != Market::Option && self.book_panel && !hunting {
                 let panel = egui::Panel::right("book").show_separator_line(false).frame(card(8)).resizable(true).default_size(320.0);
                 let pane = self.book.pane();
                 // the L3 page starts the exact order feeds (REST polls) only while someone looks at it

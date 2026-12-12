@@ -585,3 +585,4 @@ ind.vn = Vietnam HOSE
 ind.day = Daily
 ind.loading = Loading quotes…
 ind.fail = Quote fetch failed
+ind.fallback = Eastmoney klines are unreachable; chart built from the last five days of 1-minute bars (route eastmoney.com direct to get the full history)
