@@ -1144,9 +1144,10 @@ impl App {
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 2 }))
             .show(ui, |ui| self.chart.tpl_bar(ui));
         self.chart.tpl_dialogs(ui.ctx());
+        self.chart.idx = false;
         let base = self.eng.base.clone();
         self.chart.layout = self.layout.clone();
-        for o in self.others.iter_mut() { o.1.layout = self.layout.clone(); if let Some(l) = o.1.layout_req.take() { self.layout = l; } }
+        for o in self.others.iter_mut() { o.1.layout = self.layout.clone(); o.1.idx = false; if let Some(l) = o.1.layout_req.take() { self.layout = l; } }
         if let Some(l) = self.chart.layout_req.take() { self.layout = l; }
         // Polymarket odds, cloned only while some chart shows them (a few hundred small rows)
         if self.chart.poly || self.others.iter().any(|o| o.1.poly) {
@@ -1365,7 +1366,8 @@ impl App {
                 if let Some(c) = self.book.clicked.take() { self.trade.fill = Some(c); }
             }
             // positions and resting orders of the traded symbol, drawn on the chart
-            {
+            // (not on the 指数 page: a coin's line prices would stretch the index's price axis)
+            if !self.indices_open {
                 let sym = depth::trade::symbol(&self.eng.base);
                 // own fills: re-read from the db when the symbol changes or new ones were stored
                 // (backfill_fills locks the account itself: before `acc` below)
@@ -1432,7 +1434,17 @@ impl App {
             self.tray_tick(&ctx, &a);
             egui::CentralPanel::default().frame(card(10)).show(ui, |ui| {
                 if self.indices_open {
-                    indices::show(ui);
+                    // the same chart (indicators, panes, templates) fed by the selected index's bars
+                    egui::Panel::bottom("ind-tpl").show_separator_line(true).exact_size(30.0)
+                        .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 2 }))
+                        .show(ui, |ui| self.chart.tpl_bar(ui));
+                    self.chart.tpl_dialogs(ui.ctx());
+                    self.chart.skin = self.prefs.skin;
+                    self.chart.trading = false;
+                    self.chart.multi = false;
+                    self.chart.lines.clear();
+                    self.chart.fills.clear();
+                    indices::show(ui, &mut self.chart);
                 } else if hunting {
                     // a coin picked there (row or alert line) opens in Perpetual, on 5 minute bars with the OI and funding panes
                     if let Some(b) = self.hunter.show(ui, &self.eng.hunt, self.eng.hunter_on(), &self.eng.off) {
@@ -1442,7 +1454,7 @@ impl App {
                     }
                 } else if self.mode == Market::Option { self.opt.odds = self.eng.poly.lock().unwrap().clone(); self.opt.show(ui, &a) } else { self.charts(ui, &a) }
             });
-            self.chart_actions(&ctx);
+            if !self.indices_open { self.chart_actions(&ctx); }
         }
         if let Some(b) = self.pending_base.take() { new_base = Some(b); }
         if let Some(m) = self.pending_mode.take() { new_mode = Some(m); }
@@ -1530,11 +1542,13 @@ impl App {
         // a built-in indicator just edited now lives in a formula copy: the chart draws that copy
         if let Some(stem) = formula::take_show() { self.chart.show_copy(&stem); }
         formula_edit::show(&ctx);
-        self.eng.ensure_tf(chart::native_tf(self.chart.tf) as u32, &ctx);
         let n = layout_cells(&self.layout, egui::Rect::NOTHING).len();
-        let base = self.eng.base.clone();
-        let tfs: Vec<i64> = self.others.iter().filter(|o| o.0 < n && (o.1.sym.is_empty() || o.1.sym == base)).map(|o| o.1.tf).collect();
-        for tf in tfs { self.eng.ensure_tf(chart::native_tf(tf) as u32, &ctx); }
+        if !self.indices_open {
+            self.eng.ensure_tf(chart::native_tf(self.chart.tf) as u32, &ctx);
+            let base = self.eng.base.clone();
+            let tfs: Vec<i64> = self.others.iter().filter(|o| o.0 < n && (o.1.sym.is_empty() || o.1.sym == base)).map(|o| o.1.tf).collect();
+            for tf in tfs { self.eng.ensure_tf(chart::native_tf(tf) as u32, &ctx); }
+        }
         self.cell_feeds(n, &ctx);
         self.book.show_tape = self.prefs.book_tape;
         script::set_on(self.prefs.scripts);

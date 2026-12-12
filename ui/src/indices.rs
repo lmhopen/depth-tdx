@@ -1,22 +1,26 @@
-//! 国际指数: Nasdaq, Hang Seng, BSE Sensex and Vietnam's HOSE index. Eastmoney's public quotes and
-//! klines (no key; quotes are snapshots polled every 10 s), fetched by one background thread; the
-//! page only reads the shared view.
+//! 国际指数: Nasdaq, Hang Seng, BSE Sensex and Vietnam HOSE. Eastmoney's public quotes and klines
+//! (no key; quotes polled every 10 s) are loaded into an `Agg` so the normal chart — indicators,
+//! templates, sub-panes — analyses them exactly like a coin. Only the chart data differs: there are
+//! no books, trades or funding for an index.
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
 use crate::kit;
 use crate::theme::*;
 use crate::{fmt_px, t};
-use eframe::egui::{self, Align2, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use depth::agg::{Agg, Bar, Series, TfSet};
+use depth::Market;
+use eframe::egui::{self, Align2, RichText, Sense, Ui, Vec2};
 
-/// Eastmoney secid and the name's i18n key.
-const LIST: [(&str, &str); 4] = [
-    ("100.NDX", "ind.ndx"),
-    ("100.HSI", "ind.hsi"),
-    ("100.SENSEX", "ind.sensex"),
-    ("100.VNINDEX", "ind.vn"),
+/// Eastmoney secid, the name's i18n key and the symbol the chart (notes, drawings) keys on.
+const LIST: [(&str, &str, &str); 4] = [
+    ("100.NDX", "ind.ndx", "NDX"),
+    ("100.HSI", "ind.hsi", "HSI"),
+    ("100.SENSEX", "ind.sensex", "SENSEX"),
+    ("100.VNINDEX", "ind.vn", "VNINDEX"),
 ];
-/// Eastmoney klt: minutes 5/15/30/60, 101 days.
-const TFS: [(u32, &str); 5] = [(5, "5m"), (15, "15m"), (30, "30m"), (60, "1h"), (101, "ind.day")];
+/// Eastmoney klt: 1, 5, 15, 60 minutes and 101 days.
+const KLT: [u32; 5] = [1, 5, 15, 60, 101];
 const UT: &str = "fa5fd1943c7b386f172d6893dbfba10b";
 
 #[derive(Clone, Default)]
@@ -25,29 +29,30 @@ struct Quote {
     pct: f64,
 }
 
-#[derive(Clone)]
-struct Bar {
-    t: String,
-    o: f64,
-    h: f64,
-    l: f64,
-    c: f64,
+/// One index's klines, as fed to the chart's `Agg`.
+struct Loaded {
+    key: usize,
+    at: Instant,
+    m1: Vec<Bar>,
+    m5: Vec<Bar>,
+    m15: Vec<Bar>,
+    m60: Vec<Bar>,
+    day: Vec<Bar>,
 }
 
 struct View {
     quotes: Vec<Quote>,
-    bars: Vec<Bar>,
-    /// the index and interval the bars belong to, and when they were fetched
-    loaded: Option<(usize, u32)>,
-    at: Option<Instant>,
     sel: usize,
-    tf: u32,
     err: Option<String>,
+    bars: Option<Loaded>,
+    /// the chart's data source for `sel` (built from `bars`)
+    agg: Agg,
+    quotes_at: Option<Instant>,
 }
 
 impl Default for View {
     fn default() -> Self {
-        View { quotes: vec![Quote::default(); LIST.len()], bars: vec![], loaded: None, at: None, sel: 0, tf: 101, err: None }
+        View { quotes: vec![Quote::default(); LIST.len()], sel: 0, err: None, bars: None, agg: Agg::default(), quotes_at: None }
     }
 }
 
@@ -62,12 +67,19 @@ pub fn start(ctx: egui::Context) {
     std::thread::Builder::new().name("indices".into()).spawn(move || {
         let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
         rt.block_on(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(10));
+            // one-second tick: quotes every 10 s, the selected index's klines when they are missing
+            // (a click on another index) or 30 s old
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
             loop {
                 tick.tick().await;
-                poll_quotes().await;
-                poll_kline().await;
-                ctx.request_repaint();
+                let (sel, quotes_due, bars_due) = {
+                    let v = view().lock().unwrap();
+                    let quotes_due = v.quotes_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(10));
+                    let bars_due = v.bars.as_ref().is_none_or(|l| l.key != v.sel || l.at.elapsed() >= Duration::from_secs(30));
+                    (v.sel, quotes_due, bars_due)
+                };
+                if quotes_due { poll_quotes().await; }
+                if bars_due && poll_bars(sel).await { ctx.request_repaint(); }
             }
         });
     }).ok();
@@ -84,28 +96,79 @@ async fn quote(secid: &str) -> anyhow::Result<Quote> {
 }
 
 async fn kline(secid: &str, tf: u32) -> anyhow::Result<Vec<Bar>> {
-    let n = if tf >= 101 { 250 } else { 300 };
+    let n = if tf >= 101 { 2000 } else { 1200 };
     let url = format!("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={secid}&klt={tf}&fqt=1&lmt={n}&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57&ut={UT}");
     let j = depth::ws::get_json(&url).await?;
-    let Some(list) = j["data"]["klines"].as_array() else { anyhow::bail!("no klines"); };
+    let Some(list) = j["data"]["klines"].as_array() else { anyhow::bail!("no klines") };
     let mut out = Vec::with_capacity(list.len());
     for s in list {
-        // date(or time), open, close, high, low, volume, amount
+        // time (or date), open, close, high, low, volume, amount
         let p: Vec<&str> = s.as_str().unwrap_or("").split(',').collect();
         if p.len() < 6 { continue; }
+        let Some(t) = epoch(p[0]) else { continue };
         let f = |i: usize| p[i].parse::<f64>().unwrap_or(f64::NAN);
         let (o, c, h, l) = (f(1), f(2), f(3), f(4));
-        if [o, h, l, c].iter().any(|x| !x.is_finite()) { continue; }
-        out.push(Bar { t: p[0].to_string(), o, h, l, c });
+        if [o, h, l, c].iter().any(|x| !x.is_finite() || *x <= 0.0) { continue; }
+        out.push(Bar { t, o, h, l, c, vol: f(5).max(0.0), ..Default::default() });
     }
     if out.is_empty() { anyhow::bail!("no klines"); }
     Ok(out)
 }
 
+/// Minutes on a date (H. Hinnant's days_from_civil).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Eastmoney stamps are Beijing time ("2026-12-11 22:31"); daily rows are dates, kept at 00:00 UTC
+/// so a daily bucket stays on its own date when the chart resamples it.
+fn epoch(s: &str) -> Option<i64> {
+    let (date, time) = match s.split_once(' ') { Some((d, t)) => (d, Some(t)), None => (s, None) };
+    let mut it = date.split('-');
+    let y: i64 = it.next()?.parse().ok()?;
+    let m: i64 = it.next()?.parse().ok()?;
+    let d: i64 = it.next()?.parse().ok()?;
+    let days = days_from_civil(y, m, d);
+    match time {
+        Some(t) => {
+            let mut hm = t.split(':');
+            let h: i64 = hm.next()?.parse().ok()?;
+            let mi: i64 = hm.next()?.parse().ok()?;
+            Some((days * 86_400 + h * 3600 + mi * 60 - 8 * 3600) * 1000)
+        }
+        None => Some(days * 86_400 * 1000),
+    }
+}
+
+/// The chart's `Agg` for one index: the 1m series plus prebuilt history for every interval the time
+/// picker offers (the chart reads the interval itself as native, see `Chart::idx`).
+fn build(l: &Loaded) -> Agg {
+    let mut a = Agg::default();
+    a.series.insert((None, Market::Spot), Series { bars: l.m1.iter().cloned().collect() });
+    let mut put = |tf: u32, bars: Vec<Bar>| a.tf.insert(tf, TfSet { venues: Default::default(), agg: [(Market::Spot, bars)].into() });
+    put(5, l.m5.clone());
+    put(15, l.m15.clone());
+    put(30, crate::chart::resample(&l.m15, 30));
+    put(60, l.m60.clone());
+    put(120, crate::chart::resample(&l.m60, 120));
+    put(240, crate::chart::resample(&l.m60, 240));
+    put(360, crate::chart::resample(&l.m60, 360));
+    put(720, crate::chart::resample(&l.m60, 720));
+    put(1440, l.day.clone());
+    for tf in [10080i64, 43200, 129600, 259200, 525600] { put(tf as u32, crate::chart::resample(&l.day, tf)); }
+    a
+}
+
 async fn poll_quotes() {
     let mut qs = Vec::with_capacity(LIST.len());
     let mut err = None;
-    for (secid, _) in LIST {
+    for (secid, ..) in LIST {
         match quote(secid).await {
             Ok(q) => qs.push(q),
             Err(e) => { qs.push(Quote::default()); err = Some(format!("{e:#}")); }
@@ -114,106 +177,91 @@ async fn poll_quotes() {
     let mut v = view().lock().unwrap();
     v.quotes = qs;
     v.err = err;
+    v.quotes_at = Some(Instant::now());
 }
 
-async fn poll_kline() {
-    let (sel, tf, stale) = {
-        let v = view().lock().unwrap();
-        let fresh = matches!((v.loaded, v.at), (Some(l), Some(at)) if l == (v.sel, v.tf) && at.elapsed() < Duration::from_secs(30));
-        (v.sel, v.tf, !fresh)
-    };
-    if !stale { return; }
-    let (secid, _) = LIST[sel.min(LIST.len() - 1)];
-    match kline(secid, tf).await {
-        Ok(bars) => {
-            let mut v = view().lock().unwrap();
-            v.bars = bars;
-            v.loaded = Some((sel, tf));
-            v.at = Some(Instant::now());
-            v.err = None;
+/// Fetches `sel`'s klines and rebuilds the chart data. False when the fetch failed (old data kept).
+async fn poll_bars(sel: usize) -> bool {
+    let secid = LIST[sel.min(LIST.len() - 1)].0;
+    let mut out = Loaded { key: sel, at: Instant::now(), m1: vec![], m5: vec![], m15: vec![], m60: vec![], day: vec![] };
+    let mut err = None;
+    for tf in KLT {
+        match kline(secid, tf).await {
+            Ok(v) => match tf { 1 => out.m1 = v, 5 => out.m5 = v, 15 => out.m15 = v, 60 => out.m60 = v, _ => out.day = v },
+            Err(e) => err = Some(format!("{e:#}")),
         }
-        Err(e) => { view().lock().unwrap().err = Some(format!("{e:#}")); }
     }
+    if out.m1.is_empty() || out.day.is_empty() {
+        let mut v = view().lock().unwrap();
+        v.err = err;
+        return false;
+    }
+    let agg = build(&out);
+    let mut v = view().lock().unwrap();
+    // the selection changed while fetching: the caller will ask again for the new one
+    if v.sel != sel { return false; }
+    v.agg = agg;
+    v.bars = Some(out);
+    v.err = err;
+    true
 }
 
-/// The 指数 page: four quote cards, the interval pills and the selected index's candles.
-pub fn show(ui: &mut Ui) {
-    let (quotes, bars, sel, tf, err) = {
-        let v = view().lock().unwrap();
-        (v.quotes.clone(), v.bars.clone(), v.sel, v.tf, v.err.clone())
-    };
+/// The 指数 page: the quote cards, then the market chart fed by the selected index's bars.
+pub fn show(ui: &mut Ui, ch: &mut crate::chart::Chart) {
+    let mut v = view().lock().unwrap();
+    let (quotes, sel, err) = (v.quotes.clone(), v.sel, v.err.clone());
     ui.horizontal(|ui| {
         ui.label(RichText::new(t("ind.title")).font(prop(15.0)).color(fg_strong()));
         ui.label(RichText::new(t("ind.src")).font(prop(11.0)).color(mu()));
     });
     ui.add_space(8.0);
+    let mut pick = None;
     ui.horizontal(|ui| {
         let w = ((ui.available_width() - 24.0) / LIST.len() as f32).max(150.0);
-        for (i, (_, key)) in LIST.iter().enumerate() {
-            if card(ui, t(*key), &quotes[i], i == sel, w).clicked() { view().lock().unwrap().sel = i; }
+        for (i, (_, key, _)) in LIST.iter().enumerate() {
+            if card(ui, t(*key), &quotes[i], i == sel, w).clicked() { pick = Some(i); }
         }
     });
+    if let Some(i) = pick.filter(|i| *i != v.sel) {
+        // the chart's data is replaced below on the next poll: show it loading meanwhile
+        v.sel = i;
+        v.agg = Agg::default();
+        ch.reset_view();
+    }
     if let Some(e) = err {
         ui.add_space(4.0);
         ui.label(RichText::new(format!("{}: {e}", t("ind.fail"))).font(prop(11.0)).color(WARN));
     }
-    ui.add_space(8.0);
-    let labels: Vec<&str> = TFS.iter().map(|(_, k)| t(*k)).collect();
-    let cur = TFS.iter().position(|(m, _)| *m == tf).unwrap_or(TFS.len() - 1);
-    if let Some(i) = crate::top::pills(ui, "ind.tf", &labels, cur, 22.0, 12.0) { view().lock().unwrap().tf = TFS[i].0; }
     ui.add_space(6.0);
-    chart(ui, &bars);
+    let base = LIST[v.sel].2;
+    ch.idx = true;
+    ch.src = None;
+    ch.show(ui, &v.agg, Market::Spot, base);
 }
 
-fn card(ui: &mut Ui, name: &str, q: &Quote, on: bool, w: f32) -> egui::Response {
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 64.0), Sense::click());
+fn card(ui: &mut Ui, name: &str, q: &Quote, on: bool, w: f32) -> egui::Response {    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 58.0), Sense::click());
     let p = ui.painter();
     p.rect_filled(r, kit::rad(), panel2());
-    if on { p.rect_stroke(r, kit::rad(), Stroke::new(1.0, accent()), egui::StrokeKind::Inside); }
+    if on { p.rect_stroke(r, kit::rad(), egui::Stroke::new(1.0, accent()), egui::StrokeKind::Inside); }
     p.text(r.left_top() + Vec2::new(10.0, 8.0), Align2::LEFT_TOP, name, prop(12.0), if on { fg_strong() } else { fg() });
-    p.text(r.left_bottom() + Vec2::new(10.0, -8.0), Align2::LEFT_BOTTOM, fmt_px(q.last), prop(19.0), fg());
+    p.text(r.left_bottom() + Vec2::new(10.0, -8.0), Align2::LEFT_BOTTOM, fmt_px(q.last), prop(18.0), fg());
     let (txt, col) = if q.last <= 0.0 { ("—".to_string(), mu()) } else { (format!("{:+.2}%", q.pct), if q.pct >= 0.0 { up() } else { dn() }) };
     p.text(r.right_bottom() + Vec2::new(-10.0, -9.0), Align2::RIGHT_BOTTOM, txt, prop(12.0), col);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn chart(ui: &mut Ui, bars: &[Bar]) {
-    let h = ui.available_height().max(180.0);
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
-    let p = ui.painter_at(r);
-    if bars.is_empty() {
-        p.text(r.center(), Align2::CENTER_CENTER, t("ind.loading"), prop(13.0), mu());
-        return;
-    }
-    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for b in bars { lo = lo.min(b.l); hi = hi.max(b.h); }
-    if !(lo.is_finite() && hi.is_finite()) || hi <= lo { return; }
-    let pad = (hi - lo) * 0.05;
-    let (lo, hi) = (lo - pad, hi + pad);
-    let y = |v: f64| r.bottom() - ((v - lo) / (hi - lo)) as f32 * r.height();
-    for k in 0..=4 {
-        let v = lo + (hi - lo) * k as f64 / 4.0;
-        let yy = y(v);
-        p.hline(r.x_range(), yy, Stroke::new(1.0, line().gamma_multiply(0.5)));
-        p.text(Pos2::new(r.right() - 4.0, yy), Align2::RIGHT_TOP, fmt_px(v), prop(10.0), mu());
-    }
-    let bw = r.width() / bars.len() as f32;
-    let w = (bw * 0.6).max(1.0);
-    for (i, b) in bars.iter().enumerate() {
-        let x = r.left() + (i as f32 + 0.5) * bw;
-        let col = if b.c >= b.o { up() } else { dn() };
-        p.vline(x, egui::Rangef::new(y(b.h), y(b.l)), Stroke::new(1.0, col));
-        let (top, bot) = (y(b.o.max(b.c)), y(b.o.min(b.c)).max(y(b.o.max(b.c)) + 1.0));
-        p.rect_filled(Rect::from_min_max(Pos2::new(x - w / 2.0, top), Pos2::new(x + w / 2.0, bot)), 0, col);
-    }
-    if let Some(pos) = resp.hover_pos().filter(|p| r.contains(*p)) {
-        let i = (((pos.x - r.left()) / bw).floor() as usize).min(bars.len() - 1);
-        let b = &bars[i];
-        let lab = format!("{}  O {}  H {}  L {}  C {}", b.t, fmt_px(b.o), fmt_px(b.h), fmt_px(b.l), fmt_px(b.c));
-        let galley = p.layout_no_wrap(lab, prop(11.0), fg());
-        let bg = Rect::from_min_size(r.left_top() + Vec2::new(6.0, 6.0), galley.size() + Vec2::new(12.0, 6.0));
-        p.rect_filled(bg, 3, panel2());
-        p.galley(bg.min + Vec2::new(6.0, 3.0), galley, fg());
-        p.vline(r.left() + (i as f32 + 0.5) * bw, r.y_range(), Stroke::new(1.0, mu()));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn beijing_stamps_and_daily_dates() {
+        // minute stamps are Beijing time: 00:00 there is 16:00 UTC the day before
+        let a = epoch("2026-12-11 00:00").unwrap();
+        assert_eq!(a.rem_euclid(86_400_000), 16 * 3600 * 1000);
+        assert_eq!(epoch("2026-12-11 00:00").unwrap() - epoch("2026-12-10 00:00").unwrap(), 86_400_000);
+        // a daily row stays at 00:00 UTC, which is 08:00 Beijing
+        assert_eq!(epoch("2026-12-11").unwrap(), epoch("2026-12-11 08:00").unwrap());
+        assert_eq!(epoch("2026-12-11").unwrap().rem_euclid(86_400_000), 0);
     }
 }
