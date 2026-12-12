@@ -23,6 +23,67 @@ const LIST: [(&str, &str, &str); 4] = [
 const KLT: [u32; 5] = [1, 5, 15, 60, 101];
 const UT: &str = "fa5fd1943c7b386f172d6893dbfba10b";
 
+/// Aliases the pair picker and the command bar accept (matched exactly, lowercase).
+const ALIAS: [&[&str]; 4] = [
+    &["ndx", "nsdk", "nsdq", "nasdaq", "纳斯达克", "纳指"],
+    &["hsi", "hszs", "hengsheng", "恒生", "恒生指数", "恒指"],
+    &["sensex", "bse", "mumbai", "ydmb", "印度", "孟买", "印度孟买"],
+    &["vnindex", "hose", "yuenan", "越南", "胡志明", "越南胡志明"],
+];
+
+/// The index an alias names, if any.
+pub fn find(q: &str) -> Option<usize> {
+    let q = q.trim().to_lowercase();
+    let q = q.strip_suffix("/usdt").unwrap_or(&q);
+    ALIAS.iter().position(|a| a.iter().any(|k| *k == q))
+}
+
+/// Candidates for the command bar: (score 0 exact / 1 prefix / 2 contains, index).
+pub fn matches(word: &str) -> Vec<(u8, usize)> {
+    let w = word.trim().to_lowercase();
+    if w.len() < 2 { return vec![]; }
+    let mut out = Vec::new();
+    for (i, a) in ALIAS.iter().enumerate() {
+        let s = a.iter().filter_map(|k| if *k == w { Some(0) } else if k.starts_with(&w) { Some(1) } else { None }).min();
+        if let Some(s) = s { out.push((s, i)); }
+    }
+    out.sort();
+    out
+}
+
+/// The chart symbol (notes, drawings) and the name shown for a pick.
+pub fn code(i: usize) -> &'static str { LIST[i.min(LIST.len() - 1)].2 }
+pub fn title(i: usize) -> &'static str { t(LIST[i.min(LIST.len() - 1)].1) }
+
+/// A picker / command-bar value standing for an index: "IDX:<index>".
+pub fn token(i: usize) -> String { format!("IDX:{i}") }
+pub fn from_token(s: &str) -> Option<usize> { s.strip_prefix("IDX:")?.parse().ok().filter(|i| *i < LIST.len()) }
+
+/// Switches the page to `i` (from the picker or the command bar).
+pub fn select(i: usize) {
+    let mut v = view().lock().unwrap();
+    if v.sel != i {
+        v.sel = i;
+        v.agg = Agg::default();
+    }
+}
+
+/// The index's last price and day change, while the quotes are fresh.
+pub fn last_quote(i: usize) -> Option<(f64, f64)> {
+    let q = view().lock().unwrap().quotes.get(i.min(LIST.len() - 1)).cloned()?;
+    (q.last > 0.0).then_some((q.last, q.pct))
+}
+
+/// Index `i` in the normal chart (picked by name in the perp screen): same bars, panes and
+/// templates as the 指数 page, without the quote cards above it.
+pub fn show_inline(ui: &mut Ui, ch: &mut crate::chart::Chart, i: usize) {
+    let v = view().lock().unwrap();
+    let base = LIST[i.min(LIST.len() - 1)].2;
+    ch.idx = true;
+    ch.src = None;
+    ch.show(ui, &v.agg, Market::Spot, base);
+}
+
 #[derive(Clone, Default)]
 struct Quote {
     last: f64,
@@ -255,13 +316,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn beijing_stamps_and_daily_dates() {
-        // minute stamps are Beijing time: 00:00 there is 16:00 UTC the day before
+    fn beijing_stamps_and_daily_dates() {        // minute stamps are Beijing time: 00:00 there is 16:00 UTC the day before
         let a = epoch("2026-12-11 00:00").unwrap();
         assert_eq!(a.rem_euclid(86_400_000), 16 * 3600 * 1000);
         assert_eq!(epoch("2026-12-11 00:00").unwrap() - epoch("2026-12-10 00:00").unwrap(), 86_400_000);
         // a daily row stays at 00:00 UTC, which is 08:00 Beijing
         assert_eq!(epoch("2026-12-11").unwrap(), epoch("2026-12-11 08:00").unwrap());
         assert_eq!(epoch("2026-12-11").unwrap().rem_euclid(86_400_000), 0);
+    }
+
+    #[test]
+    fn aliases() {
+        assert_eq!(find("hszs"), Some(1));
+        assert_eq!(find("NSDK"), Some(0));
+        assert_eq!(find("纳斯达克"), Some(0));
+        assert_eq!(find("越南胡志明"), Some(3));
+        assert_eq!(find("btc"), None);
+        assert_eq!(from_token(&token(2)), Some(2));
+        assert_eq!(from_token("BTC"), None);
     }
 }

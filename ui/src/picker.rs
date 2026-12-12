@@ -105,6 +105,8 @@ impl Picker {
 
     /// Remember a pair switch (current pair kept second).
     fn opened(&mut self, b: &str, cur: &str) {
+        // an index is not a pair: keep it out of the recents
+        if crate::indices::from_token(b).is_some() { return; }
         let mut r = vec![b.to_string()];
         for x in std::iter::once(cur.to_string()).chain(self.recent.iter().cloned()) { if !r.contains(&x) { r.push(x); } }
         r.truncate(10);
@@ -200,6 +202,7 @@ impl Picker {
                 });
             }
 
+            let idx = crate::indices::find(&self.query);
             let rows = rank(tickers, &self.query, self.favs_only.then_some(self.favs.as_slice()), self.cat, self.sort);
             if self.query != self.seen_query { self.seen_query = self.query.clone(); self.sel = rows.first().map(|t| t.base.clone()); self.scroll_to = Some(0); }
             if (down || up_k) && !rows.is_empty() {
@@ -209,7 +212,22 @@ impl Picker {
                 self.scroll_to = Some(j);
             }
             if enter {
-                chosen = self.sel.as_ref().and_then(|s| rows.iter().find(|t| &t.base == s)).or(rows.first()).map(|t| t.base.clone());
+                chosen = idx.map(crate::indices::token).or_else(|| self.sel.as_ref().and_then(|s| rows.iter().find(|t| &t.base == s)).map(|t| t.base.clone())).or_else(|| rows.first().map(|t| t.base.clone()));
+            }
+            // an index answers to its alias ("hszs", "纳指"): one row above the pairs, Enter or a click opens it
+            if let Some(i) = idx {
+                let (r, resp) = ui.allocate_exact_size(vec2(W, ROW_H), Sense::click());
+                let hv = ui.ctx().animate_bool_with_time(resp.id.with("hv"), resp.hovered(), 0.1);
+                if hv > 0.0 {
+                    ui.painter().rect_filled(r, kit::rad(), hl().gamma_multiply(0.6 * hv));
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let p = ui.painter();
+                let y = r.center().y;
+                p.text(pos2(r.left() + X_PAIR, y), Align2::LEFT_CENTER, crate::indices::title(i), prop_m(13.0), fg());
+                p.text(pos2(r.left() + X_PAIR + 150.0, y), Align2::LEFT_CENTER, crate::indices::code(i), prop(11.5), mu());
+                p.text(pos2(r.right() - 30.0, y), Align2::RIGHT_CENTER, crate::t("mode.indices"), prop(11.0), mu());
+                if resp.clicked() { chosen = Some(crate::indices::token(i)); }
             }
 
             // column headers, 11 medium grey (click sorts; again reverses)
@@ -232,7 +250,7 @@ impl Picker {
             }
             ui.painter().hline(egui::Rangef::new(hr.left() - 8.0, hr.right() + 8.0), hr.bottom() + 0.5, egui::Stroke::new(1.0, line()));
 
-            if rows.is_empty() {
+            if rows.is_empty() && idx.is_none() {
                 let msg = if tickers.is_empty() { l("Loading…") } else if self.favs_only && !searching { l("No favorites yet: star a pair in All") } else { l("No matching pairs") };
                 let (r, _) = ui.allocate_exact_size(vec2(W, 120.0), Sense::hover());
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, msg, prop(12.5), mu());
@@ -315,13 +333,16 @@ impl Picker {
 }
 
 /// The title bar's pair button: 30 px, outlined; coin icon, "BTC/USDT" 14 semibold, chevron.
+/// An index picked by name shows its code there instead ("HSI"), without a coin icon.
 fn pair_button(ui: &mut Ui, base: &str, open: bool) -> egui::Response {
-    let g = ui.painter().layout_no_wrap(format!("{base}/USDT"), prop_s(14.0), fg_strong());
+    let idx = crate::indices::from_token(base);
+    let label = match idx { Some(i) => crate::indices::code(i).to_string(), None => format!("{base}/USDT") };
+    let g = ui.painter().layout_no_wrap(label, prop_s(14.0), fg_strong());
     let (r, resp) = ui.allocate_exact_size(vec2(6.0 + 20.0 + 8.0 + g.size().x + 8.0 + 10.0 + 10.0, 30.0), Sense::click());
     let hv = ui.ctx().animate_bool_with_time(resp.id.with("hv"), resp.hovered() || open, 0.1);
     let p = ui.painter();
     p.rect(r, kit::rad() + 1, lerp(panel2(), hl(), hv), egui::Stroke::new(1.0, lerp(line(), edge(), hv)), egui::StrokeKind::Inside);
-    coin_icon(ui, base, Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), vec2(20.0, 20.0)));
+    if idx.is_none() { coin_icon(ui, base, Rect::from_center_size(pos2(r.left() + 16.0, r.center().y), vec2(20.0, 20.0))); }
     let p = ui.painter();
     let tx = r.left() + 34.0;
     p.galley(pos2(tx, r.center().y - g.size().y / 2.0), g.clone(), fg_strong());

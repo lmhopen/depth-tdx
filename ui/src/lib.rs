@@ -402,6 +402,9 @@ pub struct App {
     hunter: hunter::HunterView,
     /// the 指数 page (the last title bar pill): Eastmoney quotes and candles of four world indices
     indices_open: bool,
+    /// an index shown in this same chart instead of the pair, picked by name ("hszs") in the
+    /// picker or the command bar; picking a coin again clears it
+    idx_view: Option<usize>,
 }
 
 /// Cell rects of a chart layout: "2" side by side, "2v" stacked, "3" one left and two right,
@@ -498,7 +501,7 @@ impl App {
             route: st.route.clone().unwrap_or_default(), pending_base: None, pending_mode: None, pending_restart: false,
             layout, cell: st.cell.unwrap_or(0), others: st.charts.unwrap_or_default(), fills_key: Default::default(), log_seen: now_ms(), fill_seen: 0,
             st: (Default::default(), Instant::now(), true), order: Default::default(), hot_trade: vec![], venue_toggle: None, coins_preloaded: false, order_panel: st.order_panel.unwrap_or(true), top: Default::default(), venue_pages: Default::default(),
-            account: Default::default(), hunter, feeds: HashMap::new(), pick_cell: None, indices_open: env("T1_INDICES").is_some(),
+            account: Default::default(), hunter, feeds: HashMap::new(), pick_cell: None, indices_open: env("T1_INDICES").is_some(), idx_view: None,
         };
         indices::start(cc.egui_ctx.clone());
         // T1_CELLS=ETH,SOL,...: the other cells' symbols in slot order (screenshots)
@@ -538,10 +541,23 @@ impl App {
             if !hunting {
                 // a cell's pair button opened it: the pick goes to that cell
                 let cell = self.pick_cell.and_then(|k| self.others.iter().find(|o| o.0 == k)).map(|o| o.1.sym.clone()).filter(|s| !s.is_empty());
-                if let Some(b) = self.picker.show(ui, cell.as_deref().unwrap_or(&self.eng.base), &tickers) {
-                    match self.pick_cell.and_then(|k| self.others.iter_mut().find(|o| o.0 == k)) {
-                        Some(o) => if o.1.sym != b { o.1.sym = b; o.1.reset_view(); o.1.src = None; },
-                        None => if b != self.eng.base { *new_base = Some(b); },
+                // an index on screen names the button instead of the pair
+                let cur = match self.idx_view { Some(i) => indices::token(i), None => cell.as_deref().unwrap_or(&self.eng.base).to_string() };
+                if let Some(b) = self.picker.show(ui, &cur, &tickers) {
+                    if let Some(i) = indices::from_token(&b) {
+                        // an index picked by name ("hszs"): it replaces the pair in this same chart
+                        self.hunter.open = false;
+                        self.indices_open = false;
+                        indices::select(i);
+                        self.idx_view = Some(i);
+                        self.chart.reset_view();
+                        self.pick_cell = None;
+                    } else {
+                        self.idx_view = None;
+                        match self.pick_cell.and_then(|k| self.others.iter_mut().find(|o| o.0 == k)) {
+                            Some(o) => if o.1.sym != b { o.1.sym = b; o.1.reset_view(); o.1.src = None; },
+                            None => if b != self.eng.base { *new_base = Some(b); },
+                        }
                     }
                 }
                 if !self.picker.open { self.pick_cell = None; }
@@ -550,14 +566,18 @@ impl App {
             let names: Vec<&str> = MODES.iter().map(|(_, k)| t(k)).chain([t("mode.hunter"), t("mode.indices")]).collect();
             let sel = if self.indices_open { MODES.len() + 1 } else if self.hunter.open { MODES.len() } else { MODES.iter().position(|(m, _)| *m == self.mode).unwrap_or(0) };
             match top::pills(ui, "modes", &names, sel, 26.0, 13.0) {
-                Some(i) if i == MODES.len() => { self.hunter.open = true; self.indices_open = false; }
-                Some(i) if i == MODES.len() + 1 => { self.indices_open = true; self.hunter.open = false; }
-                Some(i) => *new_mode = Some(MODES[i].0),
+                Some(i) if i == MODES.len() => { self.hunter.open = true; self.indices_open = false; self.idx_view = None; }
+                Some(i) if i == MODES.len() + 1 => { self.indices_open = true; self.hunter.open = false; self.idx_view = None; }
+                Some(i) => { *new_mode = Some(MODES[i].0); self.idx_view = None; }
                 None => {}
             }
             if depth::demo::on() { kit::chip(ui, "DEMO", kit::Tone::Warn).on_hover_text(l("Simulated account: no real order is sent")); }
             let book_market = match self.mode { Market::Margin | Market::Option => Market::Spot, m => m };
-            if !hunting { self.top.price(ui, a.mid(book_market)); }
+            if !hunting {
+                // an index on screen has no book: its own quote stands in for the pair's price
+                let px = match self.idx_view { Some(i) => indices::last_quote(i).map(|(p, _)| p), None => a.mid(book_market) };
+                self.top.price(ui, px);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 if !cfg!(target_os = "macos") { window_controls_right(ui, maximized); }
@@ -1039,6 +1059,21 @@ impl App {
         for (title, body) in self.chart.fired.drain(..) { depth::sys::notify(&title, &body); }
     }
 
+    /// What the command bar applied (also the T1_COMMAND_APPLY screenshot hook).
+    fn apply_cmds(&mut self, ctx: &egui::Context, cmds: Vec<command::Cmd>) {
+        for c in cmds {
+            match c {
+                command::Cmd::Base(b) => { self.idx_view = None; if b != self.eng.base { self.pending_base = Some(b) } },
+                command::Cmd::Index(i) => { self.hunter.open = false; self.indices_open = false; indices::select(i); self.idx_view = Some(i); self.chart.reset_view(); }
+                command::Cmd::Mode(m) => if m != self.mode { self.pending_mode = Some(m) },
+                command::Cmd::Tf(tf) => self.chart.tf = tf,
+                command::Cmd::Venue(e) => { let _ = self.call(ctx, &serde_json::json!({"op": "set_trade_venue", "ex": native::ex_name(e)})); }
+                command::Cmd::Settings(n) => self.settings.open_tab(n),
+                command::Cmd::Indicator { stem, .. } => self.chart.show_indicator(&stem),
+            }
+        }
+    }
+
     /// Orders and triggers dragged on a chart, and prices put into the order panel from it.
     fn chart_actions(&mut self, ctx: &egui::Context) {
         let mut acts = std::mem::take(&mut self.chart.actions);
@@ -1145,6 +1180,15 @@ impl App {
             .show(ui, |ui| self.chart.tpl_bar(ui));
         self.chart.tpl_dialogs(ui.ctx());
         self.chart.idx = false;
+        // an index picked by name replaces the pair in this chart: its own bars, no account lines
+        if let Some(i) = self.idx_view {
+            self.chart.multi = false;
+            self.chart.idx = true;
+            self.chart.src = None;
+            self.chart.trading = false;
+            (self.chart.lines, self.chart.fills) = (vec![], vec![]);
+            return indices::show_inline(ui, &mut self.chart, i);
+        }
         let base = self.eng.base.clone();
         self.chart.layout = self.layout.clone();
         for o in self.others.iter_mut() { o.1.layout = self.layout.clone(); o.1.idx = false; if let Some(l) = o.1.layout_req.take() { self.layout = l; } }
@@ -1366,8 +1410,8 @@ impl App {
                 if let Some(c) = self.book.clicked.take() { self.trade.fill = Some(c); }
             }
             // positions and resting orders of the traded symbol, drawn on the chart
-            // (not on the 指数 page: a coin's line prices would stretch the index's price axis)
-            if !self.indices_open {
+            // (not on the 指数 page or an index chart: a coin's line prices would stretch the price axis)
+            if !self.indices_open && self.idx_view.is_none() {
                 let sym = depth::trade::symbol(&self.eng.base);
                 // own fills: re-read from the db when the symbol changes or new ones were stored
                 // (backfill_fills locks the account itself: before `acc` below)
@@ -1454,7 +1498,7 @@ impl App {
                     }
                 } else if self.mode == Market::Option { self.opt.odds = self.eng.poly.lock().unwrap().clone(); self.opt.show(ui, &a) } else { self.charts(ui, &a) }
             });
-            if !self.indices_open { self.chart_actions(&ctx); }
+            if !self.indices_open && self.idx_view.is_none() { self.chart_actions(&ctx); }
         }
         if let Some(b) = self.pending_base.take() { new_base = Some(b); }
         if let Some(m) = self.pending_mode.take() { new_mode = Some(m); }
@@ -1483,7 +1527,7 @@ impl App {
             self.rate = (Instant::now(), 0, 0.0);
         }
         // a market chosen (pill, hotkey, command, a Hunter row) leaves the Hunter and 指数 pages
-        if let Some(m) = new_mode { self.mode = m; self.eng.ensure(m); self.hunter.open = false; self.indices_open = false; }
+        if let Some(m) = new_mode { self.mode = m; self.eng.ensure(m); self.hunter.open = false; self.indices_open = false; self.idx_view = None; }
         // T1_SETTINGS=<tab>: open the settings dialog once (screenshots)
         if let Some(n) = std::env::var("T1_SETTINGS").ok().and_then(|s| s.parse().ok()) { if !self.shot_sent && self.started.elapsed().as_secs() < 2 { self.settings.open_tab(n); } }
         // T1_FORMULA=1 opens the formula manager; =2 also selects the first indicator and previews it (screenshots)
@@ -1512,22 +1556,23 @@ impl App {
                 if v == "2" { self.chart.show_tpl_save("组合1"); } else { self.chart.show_tpl_manager(); }
             }
         }
-        // T1_COMMAND=<text>: open the command bar with that text once (screenshots)
-        if let Ok(t) = std::env::var("T1_COMMAND") { if !self.shot_sent && self.started.elapsed().as_secs() < 2 && !self.command.open { self.command.open_with(&t); } }
+        // T1_COMMAND=<text>: open the command bar with that text once (screenshots);
+        // T1_COMMAND_APPLY=1 applies it at once instead of waiting for Enter
+        if let Ok(t) = std::env::var("T1_COMMAND") {
+            if !self.shot_sent && self.started.elapsed().as_secs() < 2 && !self.command.open {
+                if std::env::var("T1_COMMAND_APPLY").is_ok() {
+                    let tickers = self.eng.tickers.lock().unwrap().clone();
+                    if let Ok(cmds) = command::CommandBar::parse_text(&t, &tickers) { self.apply_cmds(&ctx, cmds); }
+                } else {
+                    self.command.open_with(&t);
+                }
+            }
+        }
         command::help(&ctx, &mut self.help, &hotkeys::complete(&self.prefs.hotkeys));
         if self.command.open {
             let tickers = self.eng.tickers.lock().unwrap().clone();
             let binds = hotkeys::complete(&self.prefs.hotkeys);
-            for c in self.command.show(&ctx, &tickers, &binds).unwrap_or_default() {
-                match c {
-                    command::Cmd::Base(b) => if b != self.eng.base { self.pending_base = Some(b) },
-                    command::Cmd::Mode(m) => if m != self.mode { self.pending_mode = Some(m) },
-                    command::Cmd::Tf(tf) => self.chart.tf = tf,
-                    command::Cmd::Venue(e) => { let _ = self.call(&ctx, &serde_json::json!({"op": "set_trade_venue", "ex": native::ex_name(e)})); }
-                    command::Cmd::Settings(n) => self.settings.open_tab(n),
-                    command::Cmd::Indicator { stem, .. } => self.chart.show_indicator(&stem),
-                }
-            }
+            if let Some(cmds) = self.command.show(&ctx, &tickers, &binds) { self.apply_cmds(&ctx, cmds); }
         }
         if self.settings.open {
             // ops take the agg lock themselves: nothing is held here
@@ -1543,7 +1588,7 @@ impl App {
         if let Some(stem) = formula::take_show() { self.chart.show_copy(&stem); }
         formula_edit::show(&ctx);
         let n = layout_cells(&self.layout, egui::Rect::NOTHING).len();
-        if !self.indices_open {
+        if !self.indices_open && self.idx_view.is_none() {
             self.eng.ensure_tf(chart::native_tf(self.chart.tf) as u32, &ctx);
             let base = self.eng.base.clone();
             let tfs: Vec<i64> = self.others.iter().filter(|o| o.0 < n && (o.1.sym.is_empty() || o.1.sym == base)).map(|o| o.1.tf).collect();

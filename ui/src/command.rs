@@ -14,7 +14,9 @@ use pinyin::ToPinyin;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd { Base(String), Mode(Market), Tf(i64), Venue(Exchange), Settings(u8),
     /// a custom indicator of the indicators folder, by file stem; choosing it shows it on the chart
-    Indicator { stem: String, name: String } }
+    Indicator { stem: String, name: String },
+    /// an index of the 指数 page (Nasdaq, Hang Seng, ...), by its place there
+    Index(usize) }
 
 impl Cmd {
     fn label(&self) -> String {
@@ -25,6 +27,7 @@ impl Cmd {
             Cmd::Venue(e) => match e { Exchange::Okx => "OKX".into(), Exchange::Mexc => "MEXC".into(), _ => format!("{e:?}") },
             Cmd::Settings(n) => l(["General", "Appearance", "Trading", "API Keys", "Hotkeys", "About"][*n as usize]).to_string(),
             Cmd::Indicator { name, .. } => name.clone(),
+            Cmd::Index(i) => crate::indices::title(*i).to_string(),
         }
     }
 }
@@ -112,6 +115,7 @@ fn candidates_with(word: &str, tickers: &[Ticker], inds: &[(String, String)]) ->
     let mut c: Vec<(u8, u8, f64, Cmd)> = keywords().into_iter()
         .filter_map(|(k, cmd)| score(&w, &k).filter(|s| *s == 0 || w.len() >= 3).map(|s| (s, if s > 0 && matches!(cmd, Cmd::Venue(_)) { 2 } else { 0 }, 0.0, cmd)))
         .chain(tickers.iter().filter_map(|t| score(coin, &t.base).map(|s| (s, 1, -t.quote_vol, Cmd::Base(t.base.clone())))))
+        .chain(crate::indices::matches(coin).into_iter().map(|(s, i)| (s, 1, 0.0, Cmd::Index(i))))
         .chain(indicators(&w, inds))
         .collect();
     c.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)).then(x.2.total_cmp(&y.2)));
@@ -166,6 +170,16 @@ fn row(ui: &mut egui::Ui, c: &Cmd, sel: bool, tickers: &[Ticker]) -> egui::Respo
             p.text(pos2(r.left() + 34.0, y), Align2::LEFT_CENTER, title, prop_m(12.5), name);
             p.text(pos2(r.right() - 8.0, y), Align2::RIGHT_CENTER, l("Indicators"), prop(11.0), mu());
         }
+        Cmd::Index(i) => {
+            // a small chart glyph with its name, the index code, and the page it opens
+            let p = ui.painter();
+            p.rect_stroke(ic, 3.0, egui::Stroke::new(1.0, mu()), egui::StrokeKind::Inside);
+            p.add(egui::Shape::line(vec![ic.left_center() + vec2(3.0, 3.0), ic.center() + vec2(1.0, -2.0), ic.center() + vec2(4.0, 1.0), ic.right_center() + vec2(-2.0, -3.0)],
+                egui::Stroke::new(1.2, accent())));
+            p.text(pos2(r.left() + 34.0, y), Align2::LEFT_CENTER, crate::indices::title(*i), prop_m(12.5), name);
+            p.text(pos2(r.left() + 196.0, y), Align2::LEFT_CENTER, crate::indices::code(*i), prop(11.5), mu());
+            p.text(pos2(r.right() - 8.0, y), Align2::RIGHT_CENTER, crate::t("mode.indices"), prop(11.0), mu());
+        }
         _ => {
             if let Cmd::Venue(e) = c { icon(ui.painter(), *e, ic, false); }
             ui.painter().text(pos2(r.left() + 34.0, y), Align2::LEFT_CENTER, c.label(), prop_m(12.5), name);
@@ -182,6 +196,11 @@ pub struct CommandBar { pub open: bool, text: String,
 impl CommandBar {
     /// Opens the bar with `text` typed (T1_COMMAND screenshots).
     pub fn open_with(&mut self, text: &str) { self.open = true; self.text = text.to_string(); }
+
+    /// What `text` means, with the bar closed (the T1_COMMAND_APPLY screenshot hook).
+    pub fn parse_text(text: &str, tickers: &[Ticker]) -> Result<Vec<Cmd>, String> {
+        parse_with(text, tickers, 0, &indicator_list())
+    }
 
     /// The bar while open; the commands once Enter (GO) or a market key is pressed on a line that
     /// parses. A market key finishes the line like Bloomberg's yellow sector keys: `eth` + PERP.
@@ -282,6 +301,9 @@ mod tests {
         assert_eq!(parse("30m 1mo", &t, 0), Ok(vec![Cmd::Tf(30), Cmd::Tf(43200)]));
         assert_eq!(parse("1y", &t, 0), Ok(vec![Cmd::Tf(525600)]));
         assert_eq!(parse("mexc", &t, 0), Err("mexc".into()));
+        // index aliases: "hszs" is the Hang Seng, "nsdk" the Nasdaq
+        assert_eq!(parse("hszs", &t, 0), Ok(vec![Cmd::Index(1)]));
+        assert_eq!(parse("nsdk 1d", &t, 0), Ok(vec![Cmd::Index(0), Cmd::Tf(1440)]));
     }
 
     #[test]
