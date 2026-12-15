@@ -53,7 +53,36 @@ impl Template {
     }
 }
 
+/// The template pack shipped in `assets/templates.json`: the layouts for the panes and formulas Depth
+/// bundles, so a fresh install opens with a strip of templates instead of none.
+fn bundled() -> &'static [Template] {
+    static PACK: std::sync::OnceLock<Vec<Template>> = std::sync::OnceLock::new();
+    PACK.get_or_init(|| serde_json::from_str(include_str!("../../../assets/templates.json")).unwrap_or_default())
+}
+
+/// Installs the bundled pack once per machine: a template the user later deletes or edits stays that
+/// way, the marker records it (the same rule as the bundled formula library).
+pub(crate) fn install_bundled(ch: &mut Chart) {
+    let Some(d) = depth::sys::data_dir() else { return };
+    let marker = d.join(".templates");
+    if marker.exists() { return; }
+    let n = ch.adopt_bundled();
+    let _ = std::fs::write(&marker, n.to_string());
+}
+
 impl Chart {
+    /// Adds the bundled templates whose name is not taken yet, saved at the next tick.
+    pub(crate) fn adopt_bundled(&mut self) -> usize {
+        let mut n = 0;
+        for tp in bundled() {
+            if self.templates.iter().any(|t| t.name == tp.name) { continue; }
+            self.templates.push(tp.clone());
+            n += 1;
+        }
+        if n > 0 { self.tpl_save_now = true; }
+        n
+    }
+
     /// 指标模板栏: 窗口 / 模板管理 / 另存为, then the saved template names.
     pub(crate) fn tpl_bar(&mut self, ui: &mut Ui) {
         let mut pick = None;
@@ -286,6 +315,22 @@ impl Chart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bundled_pack_parses_and_adds_only_names_not_taken() {
+        let pack = bundled();
+        assert!(pack.len() > 10, "assets/templates.json carries the pack");
+        let mut c = Chart::default();
+        assert_eq!(c.adopt_bundled(), pack.len());
+        assert_eq!(c.templates[0].name, pack[0].name);
+        // the second run (or a machine that already has them) adds nothing
+        assert_eq!(c.adopt_bundled(), 0);
+        assert_eq!(c.templates.len(), pack.len());
+        // a missing template among kept ones goes back in at the end
+        c.templates.remove(3);
+        assert_eq!(c.adopt_bundled(), 1);
+        assert_eq!(c.templates.last().unwrap().name, pack[3].name);
+    }
 
     #[test]
     fn template_names_fold_when_the_row_is_full() {

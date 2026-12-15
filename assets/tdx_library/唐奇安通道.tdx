@@ -1,0 +1,10 @@
+{主图}
+{参数: X1(1,100,20); X2(1,100,10)}
+{名称: 唐奇安通道}
+周期高点:REF(HHV(H,X1),1);
+周期低点:REF(LLV(L,X2),1);
+{平空开多:=HIGH>=周期高点;
+平多开空:=LOW<=周期低点;
+BUYSHORT_BUY(平空开多,LOW);
+SELL_SELLSHORT(平多开空,HIGH);
+AUTOFILTER;}

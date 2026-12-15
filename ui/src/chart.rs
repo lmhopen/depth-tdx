@@ -25,7 +25,7 @@ mod notes;
 mod pane;
 mod plot;
 mod toolbar;
-mod tpl;
+pub(crate) mod tpl;
 
 use draw::{Drawing, Menu, Tool, LOCKED};
 pub(crate) use fmt::fmt_usd_short;

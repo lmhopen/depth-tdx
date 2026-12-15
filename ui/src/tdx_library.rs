@@ -1029,4 +1029,14 @@ pub const LIBRARY: &[(&str, &str)] = &[
     ("TDX选股_长线牛基月线.tdx", include_str!("../../assets/tdx_library/TDX选股_长线牛基月线.tdx")),
     ("TDX选股_黄金坑1.tdx", include_str!("../../assets/tdx_library/TDX选股_黄金坑1.tdx")),
     ("TDX选股_龙头趋势启动.tdx", include_str!("../../assets/tdx_library/TDX选股_龙头趋势启动.tdx")),
+    // 模板包（assets/templates.json）用到的公式
+    ("ALLGAT.tdx", include_str!("../../assets/tdx_library/ALLGAT.tdx")),
+    ("MA.tdx", include_str!("../../assets/tdx_library/MA.tdx")),
+    ("dkx.tdx", include_str!("../../assets/tdx_library/dkx.tdx")),
+    ("一目均衡图.tdx", include_str!("../../assets/tdx_library/一目均衡图.tdx")),
+    ("唐奇安通道.tdx", include_str!("../../assets/tdx_library/唐奇安通道.tdx")),
+    ("线性回归通道.tdx", include_str!("../../assets/tdx_library/线性回归通道.tdx")),
+    ("精准买卖主图.tdx", include_str!("../../assets/tdx_library/精准买卖主图.tdx")),
+    ("超级通道.tdx", include_str!("../../assets/tdx_library/超级通道.tdx")),
+    ("道西风主图.tdx", include_str!("../../assets/tdx_library/道西风主图.tdx")),
 ];

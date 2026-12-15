@@ -483,6 +483,8 @@ impl App {
         eng.start(&env("T1_BASE").or(st.base).unwrap_or("BTC".into()), &cc.egui_ctx);
         if matches!(mode, Market::Margin | Market::Option) { eng.ensure(mode); }
         let mut chart = st.chart.unwrap_or_default();
+        // the bundled templates, once: an install that already saved its own keeps them as they are
+        crate::chart::tpl::install_bundled(&mut chart);
         let mut trade = trade::TradeView::default();
         if let Some(ex) = st.trade_ex.filter(|e| depth::trade::TRADABLE.contains(e)) { trade.ex = ex; }
         // T1_ACC_TAB=<n>: open the account strip on tab n (screenshots)
