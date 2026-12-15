@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos, os: macos-26, asset: Depth-macos-arm64.zip }
+          - { name: macos, os: macos-15, asset: Depth-macos-arm64.zip }
           - { name: windows, os: windows-latest, asset: Depth-windows-x64.zip }
           - { name: linux, os: ubuntu-24.04, asset: Depth-linux-x64.tar.gz }
     steps:
