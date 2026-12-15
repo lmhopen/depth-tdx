@@ -682,6 +682,7 @@ impl App {
                 }
                 Act::Tf1m => self.chart.tf = 1, Act::Tf5m => self.chart.tf = 5, Act::Tf15m => self.chart.tf = 15,
                 Act::Tf1h => self.chart.tf = 60, Act::Tf4h => self.chart.tf = 240, Act::Tf1d => self.chart.tf = 1440,
+                Act::ZoomIn => self.chart.zoom(1.0), Act::ZoomOut => self.chart.zoom(-1.0),
                 Act::PrevVenue | Act::NextVenue => {
                     let all = depth::trade::TRADABLE;
                     let i = all.iter().position(|e| *e == self.trade.ex).unwrap_or(0);

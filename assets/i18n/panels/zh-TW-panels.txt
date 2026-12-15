@@ -201,3 +201,5 @@ Quit Depth = 結束 Depth
 Show in the menu bar = 在選單列顯示
 Show in the notification area = 在通知區域顯示
 The current coin's price and your positions' PnL, readable without switching to Depth. = 目前幣種的價格和持倉盈虧，不用切回 Depth 也能看到。
+Zoom in (main chart and sub-panes) = 放大（主圖和副圖）
+Zoom out (main chart and sub-panes) = 縮小（主圖和副圖）

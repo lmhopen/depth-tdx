@@ -201,12 +201,14 @@ pub struct Chart {
     pub grid: bool,
     claimed: bool,
     oldest: Option<(String, i64)>,
+    /// keyboard zoom queued by `zoom` (in wheel notches), applied on the next frame that draws the chart
+    zoom_req: f32,
 }
 
 impl Default for Chart {
     fn default() -> Self {
         Chart { view: TimeView { right: 0.0, bar_w: BAR_W, fling: 0.0 }, scale: Scale::Linear, y_range: None, eased: None, fmt_price: None, fmt_time: None,
-            inset_top: 0.0, panes: vec![], axis_w: AXIS_W, time_h: TIME_H, max_bar_w: 60.0, last_price: true, crosshair: true, candles: true, grid: true, claimed: false, oldest: None }
+            inset_top: 0.0, panes: vec![], axis_w: AXIS_W, time_h: TIME_H, max_bar_w: 60.0, last_price: true, crosshair: true, candles: true, grid: true, claimed: false, oldest: None, zoom_req: 0.0 }
     }
 }
 
@@ -217,6 +219,10 @@ pub const TIME_H: f32 = 22.0;
 impl Chart {
     /// Back to the live edge, default zoom and auto-fit (what a double-click does).
     pub fn reset(&mut self) { self.view = Chart::default().view; self.y_range = None; }
+
+    /// Queues a horizontal zoom in wheel notches (positive zooms in): the same step as one mouse wheel
+    /// notch, applied around the pointer when it is over the chart, else around the middle of the plot.
+    pub fn zoom(&mut self, notches: f32) { self.zoom_req += notches; }
 
     fn moved(&self) -> bool { self.view.right != 0.0 || self.view.bar_w != BAR_W || self.y_range.is_some() }
 
@@ -231,6 +237,21 @@ impl Chart {
         let full = ui.painter_at(rect);
         let n = data.candles.len();
         if n == 0 || main.width() < 20.0 || main.height() < 20.0 { return out; }
+        // keyboard zoom: one notch is egui's 40-point line step, the same factor as the wheel in `pan_zoom`
+        let kz = std::mem::take(&mut self.zoom_req);
+        if kz != 0.0 {
+            let hp = ui.input(|i| i.pointer.hover_pos());
+            let at = hp.filter(|p| rect.contains(*p)).map_or(main.center().x, |p| p.x).clamp(main.left(), main.right());
+            let bw = (self.view.bar_w * (kz * 40.0 * 0.003).exp()).clamp(1.5, self.max_bar_w);
+            if bw != self.view.bar_w {
+                let edge = n as f32 + 3.0 - self.view.right;
+                let idx = edge - (main.right() - at - self.view.bar_w / 2.0) / self.view.bar_w;
+                let edge2 = idx + (main.right() - at - bw / 2.0) / bw;
+                self.view.right = n as f32 + 3.0 - edge2;
+                self.view.bar_w = bw;
+                self.view.fling = 0.0;
+            }
+        }
         let on_axis = resp.interact_pointer_pos().is_some_and(|p| p.x > area.right() && p.y < area.bottom());
         if resp.drag_started() {
             let at = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
@@ -456,6 +477,22 @@ mod tests {
         assert_eq!(chart.view.right, 0.0);
         let r = run(&mut chart, &candles, drag(100.0, 300.0), &mut Rec::default());
         assert!(chart.view.right > 10.0 && r.last().unwrap().1, "{:?}", chart.view);
+    }
+
+    #[test]
+    fn keyboard_zoom_scales_bars_like_a_wheel_notch() {
+        let candles = walk(300);
+        let mut chart = Chart::default();
+        chart.zoom(1.0);
+        run(&mut chart, &candles, vec![vec![]], &mut Nothing);
+        assert!((chart.view.bar_w - 7.0 * (40.0f32 * 0.003).exp()).abs() < 1e-3, "{:?}", chart.view);
+        let zin = chart.view.bar_w;
+        chart.zoom(-2.0);
+        run(&mut chart, &candles, vec![vec![]], &mut Nothing);
+        assert!(chart.view.bar_w < zin, "{:?}", chart.view);
+        chart.zoom(3.0);
+        run(&mut chart, &candles, vec![vec![]], &mut Nothing);
+        assert!((chart.view.bar_w - 7.0 * (2.0f32 * 40.0 * 0.003).exp()).abs() < 1e-3, "{:?}", chart.view);
     }
 
     #[test]

@@ -15,17 +15,19 @@ pub enum Act {
     OrderPanel, Settings, Command,
     /// the technical indicator list (Ctrl+F)
     FormulaManager,
+    /// chart zoom: one mouse wheel notch in / out, main chart and sub-panes together
+    ZoomIn, ZoomOut,
     // Depth keyboard: help, back to the previous coin / market, the perp panel's Open / Close tab,
     // and the dial (size, or the limit price after a push)
     Help, Back, OpenClose, DialUp, DialDown, DialMode,
 }
 
 impl Act {
-    pub const ALL: [Act; 33] = [
+    pub const ALL: [Act; 35] = [
         Act::BuyBid, Act::SellAsk, Act::BuyMarket, Act::SellMarket, Act::CancelAll, Act::Flatten, Act::Kill, Act::OpenClose, Act::DialUp, Act::DialDown, Act::DialMode,
         Act::Command, Act::Help, Act::Back, Act::Picker, Act::PrevFav, Act::NextFav, Act::Star, Act::PrevVenue, Act::NextVenue,
         Act::Spot, Act::Margin, Act::Perp, Act::Option, Act::Tf1m, Act::Tf5m, Act::Tf15m, Act::Tf1h, Act::Tf4h, Act::Tf1d,
-        Act::OrderPanel, Act::Settings, Act::FormulaManager];
+        Act::OrderPanel, Act::Settings, Act::FormulaManager, Act::ZoomIn, Act::ZoomOut];
 
     pub fn trading(self) -> bool { matches!(self, Act::BuyBid | Act::SellAsk | Act::BuyMarket | Act::SellMarket | Act::CancelAll | Act::Flatten | Act::Kill | Act::OpenClose | Act::DialUp | Act::DialDown | Act::DialMode) }
 
@@ -42,6 +44,7 @@ impl Act {
             Act::Tf1m => "1 minute", Act::Tf5m => "5 minutes", Act::Tf15m => "15 minutes", Act::Tf1h => "1 hour", Act::Tf4h => "4 hours", Act::Tf1d => "1 day",
             Act::OrderPanel => "Show / hide the order panel", Act::Settings => "Settings", Act::Command => "Command bar",
             Act::FormulaManager => "Formula manager",
+            Act::ZoomIn => "Zoom in (main chart and sub-panes)", Act::ZoomOut => "Zoom out (main chart and sub-panes)",
             Act::Help => "Help: keys and commands", Act::Back => "Back to the previous coin / market", Act::OpenClose => "Order panel: Open / Close tab",
             Act::DialUp => "Dial up (size, or price after a push)", Act::DialDown => "Dial down", Act::DialMode => "Dial: switch between size and price",
         }
@@ -88,6 +91,7 @@ pub fn defaults() -> Vec<Binding> {
         Act::Tf1h => k(tf, Key::Num4), Act::Tf4h => k(tf, Key::Num5), Act::Tf1d => k(tf, Key::Num6),
         Act::OrderPanel => k(c | Modifiers::ALT, Key::I), Act::Settings => k(c, Key::Comma), Act::Command => k(Modifiers::NONE, Key::Slash),
         Act::FormulaManager => k(c, Key::F),
+        Act::ZoomIn => k(Modifiers::NONE, Key::ArrowUp), Act::ZoomOut => k(Modifiers::NONE, Key::ArrowDown),
         _ => None,
     } }).collect()
 }

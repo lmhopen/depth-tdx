@@ -959,6 +959,9 @@ impl Chart {
     /// another (BTC at 80k vs a coin at 0.3 would leave the chart empty).
     pub fn reset_view(&mut self) { self.view.y_range = None; self.view.view.right = 0.0; self.pending.clear(); self.liq = LiqCache::default(); self.cache = HeatCache::default(); }
 
+    /// Keyboard zoom shortcut: one wheel notch in (`dir` > 0) or out, main chart and sub-panes together.
+    pub fn zoom(&mut self, dir: f32) { self.view.zoom(dir); }
+
     /// How a coin opens from the Hunter page: 5 minute bars with the open interest and funding panes
     /// (liquidations are always drawn on the candles). Other panes stay as the user set them.
     pub fn hunter_view(&mut self) {
