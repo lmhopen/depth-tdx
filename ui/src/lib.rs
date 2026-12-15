@@ -192,7 +192,7 @@ pub fn hms(ms: i64) -> String {
 /// Written when it changes (checked once a second); env overrides (T1_BASE, ...) win on load.
 /// Read by `load_settings`, key by key.
 #[derive(Default)]
-struct Settings { route: Option<depth::route::Policy>, prefs: Option<settings::Prefs>, lang: Option<String>, base: Option<String>, mode: Option<Market>, chart: Option<chart::Chart>, layout: Option<String>, cell: Option<usize>, charts: Option<Vec<(usize, chart::Chart)>>, trade_ex: Option<Exchange>, off: Option<Vec<Exchange>>, auto: Option<HashMap<Exchange, engine::AutoTopUp>>, order_panel: Option<bool>, window: Option<[f32; 4]>, book: Option<book::BookView>,
+struct Settings { route: Option<depth::route::Policy>, prefs: Option<settings::Prefs>, lang: Option<String>, base: Option<String>, mode: Option<Market>, chart: Option<chart::Chart>, layout: Option<String>, cell: Option<usize>, charts: Option<Vec<(usize, chart::Chart)>>, trade_ex: Option<Exchange>, off: Option<Vec<Exchange>>, auto: Option<HashMap<Exchange, engine::AutoTopUp>>, order_panel: Option<bool>, book_panel: Option<bool>, window: Option<[f32; 4]>, book: Option<book::BookView>,
     /// the daily loss stop's baseline: (local day number, equity per venue at its start)
     risk_day: Option<(i64, Vec<(Exchange, f64)>)>,
     /// TP/SL still waiting for their entry order (engine::TpSlWait)
@@ -200,7 +200,7 @@ struct Settings { route: Option<depth::route::Policy>, prefs: Option<settings::P
     hunter: Option<hunter::HunterView> }
 
 #[derive(serde::Serialize)]
-struct SettingsRef<'a> { route: &'a depth::route::Policy, prefs: &'a settings::Prefs, lang: &'static str, base: &'a str, mode: Market, chart: &'a chart::Chart, layout: &'a str, cell: usize, charts: &'a [(usize, chart::Chart)], trade_ex: Exchange, off: Vec<Exchange>, auto: std::collections::BTreeMap<String, engine::AutoTopUp>, order_panel: bool, window: Option<[f32; 4]>, book: &'a book::BookView, risk_day: (i64, Vec<(Exchange, f64)>), tpsl_wait: Vec<engine::TpSlWait>, hunter: &'a hunter::HunterView }
+struct SettingsRef<'a> { route: &'a depth::route::Policy, prefs: &'a settings::Prefs, lang: &'static str, base: &'a str, mode: Market, chart: &'a chart::Chart, layout: &'a str, cell: usize, charts: &'a [(usize, chart::Chart)], trade_ex: Exchange, off: Vec<Exchange>, auto: std::collections::BTreeMap<String, engine::AutoTopUp>, order_panel: bool, book_panel: bool, window: Option<[f32; 4]>, book: &'a book::BookView, risk_day: (i64, Vec<(Exchange, f64)>), tpsl_wait: Vec<engine::TpSlWait>, hunter: &'a hunter::HunterView }
 
 fn settings_path() -> Option<std::path::PathBuf> {
     Some(depth::sys::data_dir()?.join("settings.json"))
@@ -317,7 +317,7 @@ fn load_settings(text: &str) -> (Settings, bool) {
         route: d.obj("route"), prefs: d.obj("prefs"), lang: d.get("lang"), base: d.get("base"), mode: d.get("mode"), chart: d.obj("chart"), layout: d.get("layout"), cell: d.get("cell"),
         charts: d.list("charts"), trade_ex: d.get("trade_ex"), off: d.list("off"),
         auto: d.take("auto").and_then(|x| { let r = lenient_map(x); d.keep("auto", r) }),
-        order_panel: d.get("order_panel"), window: d.get("window"), book: d.obj("book"), risk_day: d.get("risk_day"), tpsl_wait: d.list("tpsl_wait"), hunter: d.obj("hunter"),
+        order_panel: d.get("order_panel"), book_panel: d.get("book_panel"), window: d.get("window"), book: d.obj("book"), risk_day: d.get("risk_day"), tpsl_wait: d.list("tpsl_wait"), hunter: d.obj("hunter"),
     };
     // keys left over belong to a newer build
     let unknown = d.v.as_object().is_some_and(|m| !m.is_empty());
@@ -394,7 +394,7 @@ pub struct App {
     coins_preloaded: bool,
     /// order panel shown (Perp; Cmd-Opt-I or the header button), persisted
     order_panel: bool,
-    /// the book column (order book / Venues / Quant) shown: the header button's second press hides it too
+    /// the book column (order book / Venues / Quant) shown (header button / Cmd-Opt-I), persisted
     book_panel: bool,
     /// header price flash; the book column's Venues / Quant pages
     top: top::TopBar,
@@ -505,7 +505,7 @@ impl App {
             shot_sent: false, demo_seeded: false, started: Instant::now(), last_frame: Instant::now(),
             route: st.route.clone().unwrap_or_default(), pending_base: None, pending_mode: None, pending_restart: false,
             layout, cell: st.cell.unwrap_or(0), others: st.charts.unwrap_or_default(), fills_key: Default::default(), log_seen: now_ms(), fill_seen: 0,
-            st: (Default::default(), Instant::now(), true), order: Default::default(), hot_trade: vec![], venue_toggle: None, coins_preloaded: false, order_panel: st.order_panel.unwrap_or(true), book_panel: true, top: Default::default(), venue_pages: Default::default(),
+            st: (Default::default(), Instant::now(), true), order: Default::default(), hot_trade: vec![], venue_toggle: None, coins_preloaded: false, order_panel: st.order_panel.unwrap_or(true), book_panel: st.book_panel.unwrap_or(true), top: Default::default(), venue_pages: Default::default(),
             account: Default::default(), hunter, feeds: HashMap::new(), pick_cell: None, indices_open: env("T1_INDICES").is_some(), idx_view: None,
         };
         indices::start(cc.egui_ctx.clone());
@@ -1022,13 +1022,14 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// Write settings.json when it changed (checked at most once a second; never during
-    /// screenshot runs, which use env overrides). Temp file + rename so a crash can't truncate it.
-    fn save_settings(&mut self) {
+    /// Write settings.json when it changed (checked at most once a second, or now when `force` is
+    /// set: the window is closing; never during screenshot runs, which use env overrides).
+    /// Temp file + rename so a crash can't truncate it.
+    fn save_settings(&mut self, force: bool) {
         if self.shot.is_some() { return; }
         // 置顶 skips the one-second throttle: the new order lands on disk this frame
         let urgent = self.chart.take_save_now();
-        if !urgent && self.saved.1.elapsed() < Duration::from_secs(1) { return; }
+        if !force && !urgent && self.saved.1.elapsed() < Duration::from_secs(1) { return; }
         self.saved.1 = Instant::now();
         let mut off: Vec<Exchange> = self.eng.off.iter().copied().collect();
         off.sort_by_key(|e| *e as u8);
@@ -1039,7 +1040,7 @@ impl App {
             day.sort_by_key(|x| x.0 as u8);
             (a.auto.iter().map(|(e, r)| (format!("{e:?}"), *r)).collect(), (a.day_start.0, day), a.tpsl_wait.clone())
         };
-        let s = SettingsRef { route: &self.route, prefs: &self.prefs, lang: lang_code(), base: &self.eng.base, mode: self.mode, chart: &self.chart, layout: &self.layout, cell: self.cell, charts: &self.others, trade_ex: self.trade.ex, off, auto, order_panel: self.order_panel, window: self.window, book: &self.book, risk_day, tpsl_wait, hunter: &self.hunter };
+        let s = SettingsRef { route: &self.route, prefs: &self.prefs, lang: lang_code(), base: &self.eng.base, mode: self.mode, chart: &self.chart, layout: &self.layout, cell: self.cell, charts: &self.others, trade_ex: self.trade.ex, off, auto, order_panel: self.order_panel, book_panel: self.book_panel, window: self.window, book: &self.book, risk_day, tpsl_wait, hunter: &self.hunter };
         let Ok(json) = serde_json::to_string_pretty(&s) else { return };
         if json == self.saved.0 { return; }
         let Some(p) = settings_path() else { return };
@@ -1308,7 +1309,7 @@ impl App {
         self.screenshot(&ctx);
         let (outer, inner, max, full) = ui.ctx().input(|i| { let v = i.viewport(); (v.outer_rect, v.inner_rect, v.maximized, v.fullscreen) });
         if let (Some(o), Some(r), false, false) = (outer, inner, max == Some(true), full == Some(true)) { self.window = Some([o.min.x, o.min.y, r.width(), r.height()]); }
-        self.save_settings();
+        self.save_settings(ctx.input(|i| i.viewport().close_requested()));
         self.kbd.set(self.kbd_state());
         self.resize_edges(ui);
         self.shortcuts(&ctx);
@@ -1766,6 +1767,30 @@ mod tests {
         let (s, lossy) = load_settings(r#"{"charts": [[1, {"tf": 60, "sym": "ETH"}], [2, {"tf": 240}]]}"#);
         let c = s.charts.unwrap();
         assert!(!lossy && c[0].1.sym == "ETH" && c[1].1.sym.is_empty());
+        // hiding both right-hand panels persists; an older file without the key keeps the book column
+        let (s, lossy) = load_settings(r#"{"order_panel": false, "book_panel": false}"#);
+        assert!(!lossy && s.order_panel == Some(false) && s.book_panel == Some(false));
+        assert!(load_settings(r#"{"order_panel": false}"#).0.book_panel.is_none());
+    }
+
+    #[test]
+    fn panel_visibility_survives_a_restart() {
+        let route = depth::route::Policy::default();
+        let prefs = settings::Prefs::default();
+        let chart = chart::Chart::default();
+        let book = book::BookView::default();
+        let hunter = hunter::HunterView::default();
+        let s = SettingsRef {
+            route: &route, prefs: &prefs, lang: "zh-CN", base: "BTC", mode: Market::Perp, chart: &chart, layout: "1", cell: 0,
+            charts: &[], trade_ex: Exchange::ALL[0], off: vec![], auto: Default::default(), order_panel: false, book_panel: false,
+            window: Some([1.0, 2.0, 900.0, 700.0]), book: &book, risk_day: (0, vec![]), tpsl_wait: vec![], hunter: &hunter,
+        };
+        let text = serde_json::to_string(&s).unwrap();
+        let (st, lossy) = load_settings(&text);
+        assert!(!lossy);
+        assert_eq!((st.order_panel, st.book_panel), (Some(false), Some(false)));
+        // what App::new restores in place of the old hard-coded `book_panel: true`
+        assert_eq!((st.order_panel.unwrap_or(true), st.book_panel.unwrap_or(true)), (false, false));
     }
 
     #[test]
