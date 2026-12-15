@@ -84,6 +84,7 @@ pub fn last_quote(i: usize) -> Option<(f64, f64)> {
 /// templates as the 指数 page, without the quote cards above it.
 pub fn show_inline(ui: &mut Ui, ch: &mut crate::chart::Chart, i: usize) {
     let v = view().lock().unwrap();
+    note(ui, &v);
     let base = LIST[i.min(LIST.len() - 1)].2;
     ch.idx = true;
     ch.src = None;
@@ -324,6 +325,7 @@ async fn poll_bars(sel: usize) -> bool {
     let secid = LIST[sel.min(LIST.len() - 1)].0;
     let mut out = Loaded { key: sel, at: Instant::now(), m1: vec![], m5: vec![], m15: vec![], m60: vec![], day: vec![] };
     let mut err = None;
+    let mut used = false;
     for tf in KLT {
         match kline(secid, tf).await {
             Ok(v) => match tf { 1 => out.m1 = v, 5 => out.m5 = v, 15 => out.m15 = v, 60 => out.m60 = v, _ => out.day = v },
@@ -333,7 +335,6 @@ async fn poll_bars(sel: usize) -> bool {
     if out.m1.is_empty() || out.day.is_empty() {
         // the kline path is dropped on some networks; the intraday trend still answers, so build
         // every interval from its 1-minute bars (about five days) instead of leaving the chart empty
-        let mut used = false;
         match trends(secid).await {
             Ok(m1) => {
                 // the longer of the two 1-minute series is the base for every interval
@@ -344,6 +345,7 @@ async fn poll_bars(sel: usize) -> bool {
                 out.m60 = crate::chart::resample(&base, 60);
                 out.day = crate::chart::resample(&base, 1440);
                 out.m1 = base;
+                used = true;
                 err = None;
             }
             Err(e) => if err.is_none() { err = Some(format!("{e:#}")); },
@@ -363,12 +365,15 @@ async fn poll_bars(sel: usize) -> bool {
         return false;
     }
     let agg = build(&out);
+    // a long daily line came from elsewhere (Yahoo): the five-day note no longer applies
+    let short = out.day.len() < 500;
     let mut v = view().lock().unwrap();
     // the selection changed while fetching: the caller will ask again for the new one
     if v.sel != sel { return false; }
     v.agg = agg;
     v.bars = Some(out);
     v.err = err;
+    v.fallback = used && short;
     true
 }
 
@@ -418,13 +423,21 @@ pub fn menu(ui: &mut Ui) -> Option<usize> {
     pick
 }
 
+/// What went wrong, above the chart: an outright failure, or the five-day stand-in for klines the
+/// network blocks.
+fn note(ui: &mut Ui, v: &View) {
+    match (v.err.clone(), v.fallback) {
+        (Some(e), _) => ui.label(RichText::new(format!("{}: {e}", t("ind.fail"))).font(prop(11.0)).color(WARN)),
+        (None, true) => ui.label(RichText::new(t("ind.fallback")).font(prop(11.0)).color(WARN)),
+        (None, false) => return,
+    };
+    ui.add_space(4.0);
+}
+
 /// The 指数 page: the market chart fed by the selected index's bars.
 pub fn show(ui: &mut Ui, ch: &mut crate::chart::Chart) {
     let v = view().lock().unwrap();
-    if let Some(e) = v.err.clone() {
-        ui.label(RichText::new(format!("{}: {e}", t("ind.fail"))).font(prop(11.0)).color(WARN));
-        ui.add_space(4.0);
-    }
+    note(ui, &v);
     let base = LIST[v.sel].2;
     ch.idx = true;
     ch.src = None;
@@ -443,6 +456,17 @@ mod tests {
         // a daily row stays at 00:00 UTC, which is 08:00 Beijing
         assert_eq!(epoch("2026-12-11").unwrap(), epoch("2026-12-11 08:00").unwrap());
         assert_eq!(epoch("2026-12-11").unwrap().rem_euclid(86_400_000), 0);
+    }
+
+    #[test]
+    fn rows_take_eastmoney_column_order() {
+        // "time,open,close,high,low,volume,amount": close comes before high, which is easy to swap
+        let v: Vec<serde_json::Value> = vec!["2026-12-11 09:30,100,101,102,99,5,500".into()];
+        let b = &rows(&v)[0];
+        assert_eq!((b.o, b.c, b.h, b.l, b.vol), (100.0, 101.0, 102.0, 99.0, 5.0));
+        // a row with a zero or missing price is dropped rather than drawn
+        let bad: Vec<serde_json::Value> = vec!["2026-12-11 09:31,0,0,0,0,0,0".into(), "junk".into()];
+        assert!(rows(&bad).is_empty());
     }
 
     #[test]
