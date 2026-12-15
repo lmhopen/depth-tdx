@@ -110,6 +110,20 @@ impl Chart {
         self.cone = false;
     }
 
+    /// The indicator parameters saved on the machine this build was made from
+    /// (`assets/ind_params.json`): a fresh install runs the bundled windows with the same numbers
+    /// instead of every parameter at its default. A value the user already has wins, so an edit (or
+    /// a reset) is never undone by an upgrade.
+    pub(crate) fn install_params(&mut self) {
+        type Pack = std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>;
+        static PACK: std::sync::OnceLock<Pack> = std::sync::OnceLock::new();
+        let pack = PACK.get_or_init(|| serde_json::from_str(include_str!("../../../assets/ind_params.json")).unwrap_or_default());
+        for (stem, ps) in pack {
+            let e = self.ind_params.entry(stem.clone()).or_default();
+            for (k, v) in ps { e.entry(k.clone()).or_insert(*v); }
+        }
+    }
+
     /// 调整指标参数: opens the window on the main indicator's parameter table.
     pub(super) fn open_ind_params(&mut self) {
         // with no main indicator, a temporary overlay is the "current" one
@@ -175,7 +189,7 @@ impl Chart {
             let mut choose = None;
             let title = match mode { IndPick::Main => t("main.ind.pick"), IndPick::Overlay => t("main.ind.overlay"), IndPick::Pane(_) => t("pane.ind.pick") };
             egui::Window::new(title).id(egui::Id::new("ind-picker")).open(&mut open)
-                .resizable(true).collapsible(false).default_width(320.0).default_height(380.0).show(&ctx, |ui| {
+                .resizable(true).collapsible(false).default_width(320.0).default_height(460.0).show(&ctx, |ui| {
                 ui.label(RichText::new(t("main.ind.pick_hint")).font(prop(11.5)).color(mu()));
                 ui.add_space(4.0);
                 ui.add(egui::TextEdit::singleline(&mut self.ind_search)
@@ -185,7 +199,12 @@ impl Chart {
                 let q = self.ind_search.trim().to_lowercase();
                 let hit = |s: &str| ind_hit(&q, s);
                 let mut shown = 0usize;
-                egui::ScrollArea::vertical().id_salt("ind-picker-list").max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+                // the list takes the window's own height (a fixed cap overflowed a short window: the
+                // scroll bar landed outside it, so the rows past the fold could not be reached)
+                let list_h = ui.available_height().max(120.0);
+                egui::ScrollArea::vertical().id_salt("ind-picker-list").max_height(list_h)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .auto_shrink([false, true]).show(ui, |ui| {
                     for p in &builtin_panes {
                         let name = t(p.key());
                         if !hit(name) { continue; }
@@ -535,6 +554,19 @@ fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Colo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_params_fill_only_what_is_missing() {
+        let mut c = Chart::default();
+        c.ind_params.entry("MA".into()).or_default().insert("N1".into(), 99.0);
+        c.install_params();
+        let ma = &c.ind_params["MA"];
+        assert_eq!(ma["N1"], 99.0, "a number the user set stays");
+        assert_eq!(ma["N2"], 10.0, "the rest comes from the bundled pack");
+        // every stem in the pack landed, each with its parameters
+        assert!(c.ind_params.keys().filter(|k| *k == "三色K线黄金分").count() == 1);
+        assert_eq!(c.ind_params["滚动四季阈值"]["TH"], -70.0);
+    }
 
     #[test]
     fn a_percentile_formula_lands_on_the_close_prices() {
