@@ -103,10 +103,11 @@ fn one_typo(a: &[u8], b: &[u8]) -> bool {
             || (a.len() >= 2 && b.len() >= 2 && a[0] == b[1] && a[1] == b[0] && a[2..] == b[2..]))
 }
 
-/// Rows listed for the word being typed.
-const SHOWN: usize = 8;
+/// Rows listed for the word being typed: enough for a broad search (every MACD formula fits, with
+/// the list scrolling past the bar), capped so one stray letter does not paint thousands of rows.
+const MAX_ROWS: usize = 200;
 
-/// What one word can mean, best first (at most SHOWN): by `score`, keywords before coins, coins by
+/// What one word can mean, best first (at most MAX_ROWS): by `score`, keywords before coins, coins by
 /// 24h volume. A keyword needs three letters unless exact, so a stray key never switches the venue,
 /// and a venue that is only a partial match follows the coins of its tier ("hyp" is HYPE, not Hyperliquid).
 fn candidates_with(word: &str, tickers: &[Ticker], inds: &[(String, String)]) -> Vec<Cmd> {
@@ -119,9 +120,9 @@ fn candidates_with(word: &str, tickers: &[Ticker], inds: &[(String, String)]) ->
         .chain(indicators(&w, inds))
         .collect();
     c.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)).then(x.2.total_cmp(&y.2)));
-    let mut out: Vec<Cmd> = Vec::with_capacity(SHOWN);
+    let mut out: Vec<Cmd> = Vec::with_capacity(MAX_ROWS.min(c.len()));
     for (.., cmd) in c {
-        if out.len() == SHOWN { break; }
+        if out.len() == MAX_ROWS { break; }
         if !out.contains(&cmd) { out.push(cmd); }
     }
     out
@@ -232,10 +233,22 @@ impl CommandBar {
             }
             let mut clicked = None;
             if !rows.is_empty() {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for (i, c) in rows.iter().enumerate() { if row(ui, c, i == self.sel, tickers).clicked() { clicked = Some(i); } }
-                });
+                // a long list (a search for "macd" runs past forty rows) scrolls inside the bar,
+                // with the bar's own height rather than the screen's: the list is capped, not clipped
+                let nav = down || up_k;
+                let list_h = (ctx.content_rect().height() * 0.55).clamp(120.0, 390.0);
+                egui::ScrollArea::vertical().id_salt("cmd-rows").max_height(list_h)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (i, c) in rows.iter().enumerate() {
+                            let r = row(ui, c, i == self.sel, tickers);
+                            // arrows reach rows below the fold: keep the selected one in view
+                            if nav && i == self.sel { r.scroll_to_me(Some(egui::Align::Center)); }
+                            if r.clicked() { clicked = Some(i); }
+                        }
+                    });
             }
             let parsed = parse_with(&self.text, tickers, clicked.unwrap_or(self.sel), &inds);
             match &parsed {
@@ -360,5 +373,16 @@ mod tests {
         assert_eq!(parse_with("MAZJX", &t, 0, &inds), Ok(vec![Cmd::Indicator { stem: "zz".into(), name: "MA总均线".into() }]));
         // coins at the same rank stay ahead of indicators
         assert_eq!(candidates_with("BTC", &t, &inds)[0], base("BTC"));
+    }
+
+    #[test]
+    fn a_search_lists_every_matching_indicator() {
+        // the built-in library has over forty MACD formulas; the bar used to stop at eight
+        let inds: Vec<(String, String)> = (0..45).map(|i| (format!("m{i}"), format!("MACD公式{i}"))).collect();
+        let got = candidates_with("macd", &[], &inds);
+        assert_eq!(got.len(), 45, "all matching indicators are candidates for the list");
+        assert!(got.iter().all(|c| matches!(c, Cmd::Indicator { .. })));
+        // the cap still bounds a broad search
+        assert_eq!(candidates_with("mac", &[], &inds).len(), 45.min(MAX_ROWS));
     }
 }
