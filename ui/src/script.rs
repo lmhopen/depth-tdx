@@ -68,10 +68,16 @@ fn write_missing_library(d: &Path) -> usize {
     n
 }
 
-/// Installs the bundled library once; a marker keeps a set the user deleted from coming back.
+/// Whether this build carries formulas the folder's marker has not seen yet (a fresh folder counts
+/// as stale, and so does a marker from a smaller library: an upgrade then adds only what is missing).
+fn library_stale(seen: usize) -> bool { seen < crate::tdx_library::LIBRARY.len() }
+
+/// Installs the bundled library, and again after an upgrade brings more formulas; missing names only,
+/// so a file the user deleted (or edited) is left alone until the library grows.
 fn install_library(d: &Path) {
     let marker = d.join(".tdx_library");
-    if marker.exists() { return; }
+    let seen = std::fs::read_to_string(&marker).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    if !library_stale(seen) { return; }
     write_missing_library(d);
     let _ = std::fs::write(marker, crate::tdx_library::LIBRARY.len().to_string());
 }
@@ -367,6 +373,21 @@ mod tests {
         std::fs::remove_file(d.join(first)).unwrap();
         install_library(&d);
         assert!(!d.join(first).exists(), "the marker keeps a deleted formula deleted");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A build that carries more formulas than the marker knows adds them to an old folder.
+    #[test]
+    fn a_newer_build_adds_its_formulas() {
+        let d = std::env::temp_dir().join(format!("depth_lib_upgrade_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let all = crate::tdx_library::LIBRARY.len();
+        let last = crate::tdx_library::LIBRARY[all - 1].0;
+        std::fs::write(d.join(".tdx_library"), (all - 1).to_string()).unwrap();
+        install_library(&d);
+        assert!(d.join(last).exists(), "the formula this build added lands in the old folder");
+        assert_eq!(std::fs::read_to_string(d.join(".tdx_library")).unwrap().trim(), all.to_string());
         let _ = std::fs::remove_dir_all(&d);
     }
 
