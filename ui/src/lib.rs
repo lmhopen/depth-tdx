@@ -505,7 +505,7 @@ impl App {
             shot_sent: false, demo_seeded: false, started: Instant::now(), last_frame: Instant::now(),
             route: st.route.clone().unwrap_or_default(), pending_base: None, pending_mode: None, pending_restart: false,
             layout, cell: st.cell.unwrap_or(0), others: st.charts.unwrap_or_default(), fills_key: Default::default(), log_seen: now_ms(), fill_seen: 0,
-            st: (Default::default(), Instant::now(), true), order: Default::default(), hot_trade: vec![], venue_toggle: None, coins_preloaded: false, order_panel: st.order_panel.unwrap_or(true), book_panel: st.book_panel.unwrap_or(true), top: Default::default(), venue_pages: Default::default(),
+            st: (Default::default(), Instant::now(), true), order: Default::default(), hot_trade: vec![], venue_toggle: None, coins_preloaded: false, order_panel: st.order_panel.unwrap_or(true), book_panel: st.book_panel.or(st.order_panel).unwrap_or(true), top: Default::default(), venue_pages: Default::default(),
             account: Default::default(), hunter, feeds: HashMap::new(), pick_cell: None, indices_open: env("T1_INDICES").is_some(), idx_view: None,
         };
         indices::start(cc.egui_ctx.clone());
@@ -1767,10 +1767,14 @@ mod tests {
         let (s, lossy) = load_settings(r#"{"charts": [[1, {"tf": 60, "sym": "ETH"}], [2, {"tf": 240}]]}"#);
         let c = s.charts.unwrap();
         assert!(!lossy && c[0].1.sym == "ETH" && c[1].1.sym.is_empty());
-        // hiding both right-hand panels persists; an older file without the key keeps the book column
+        // hiding both right-hand panels persists; an older file without the key falls back to the
+        // order panel toggle, and with neither key the book column stays on
         let (s, lossy) = load_settings(r#"{"order_panel": false, "book_panel": false}"#);
         assert!(!lossy && s.order_panel == Some(false) && s.book_panel == Some(false));
-        assert!(load_settings(r#"{"order_panel": false}"#).0.book_panel.is_none());
+        let (s, _) = load_settings(r#"{"order_panel": false}"#);
+        assert_eq!(s.book_panel.or(s.order_panel).unwrap_or(true), false);
+        let (s, _) = load_settings("");
+        assert_eq!(s.book_panel.or(s.order_panel).unwrap_or(true), true);
     }
 
     #[test]
@@ -1789,8 +1793,10 @@ mod tests {
         let (st, lossy) = load_settings(&text);
         assert!(!lossy);
         assert_eq!((st.order_panel, st.book_panel), (Some(false), Some(false)));
-        // what App::new restores in place of the old hard-coded `book_panel: true`
-        assert_eq!((st.order_panel.unwrap_or(true), st.book_panel.unwrap_or(true)), (false, false));
+        // what App::new restores for a file that predates the book_panel key
+        assert_eq!(st.book_panel.or(st.order_panel).unwrap_or(true), false);
+        let old = Settings::default();
+        assert_eq!(old.book_panel.or(old.order_panel).unwrap_or(true), true);
     }
 
     #[test]
