@@ -421,6 +421,12 @@ pub fn show(ctx: &egui::Context) {
                             v.text_cursor.stroke.color = Color32::from_rgb(0x20, 0x20, 0x20);
                             v.selection.bg_fill = Color32::from_rgb(0xbb, 0xd8, 0xff);
                             v.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(0x20, 0x20, 0x20));
+                            // egui paints the scroll handle from widgets.<state>.bg_fill; the dark
+                            // theme's inactive fill is a near-transparent veil, so the bar vanished
+                            // on the white pane until clicked. Fixed grey keeps it visible at rest.
+                            v.widgets.inactive.bg_fill = Color32::from_rgb(0xa8, 0xa8, 0xa8);
+                            v.widgets.hovered.bg_fill = Color32::from_rgb(0x88, 0x88, 0x88);
+                            v.widgets.active.bg_fill = Color32::from_rgb(0x60, 0x60, 0x60);
                             let mut lay = |ui: &Ui, b: &dyn egui::TextBuffer, wrap: f32| {
                                 let mut j = code_job(b.as_str(), fs);
                                 j.wrap.max_width = wrap;

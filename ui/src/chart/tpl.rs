@@ -185,6 +185,21 @@ impl Chart {
         (self.main_ind, self.main_ind_on) = (main, main_on);
     }
 
+    /// PageDown / PageUp: the next / previous template by its place in the list, wrapping at both
+    /// ends. With no template lighting up right now, forward starts at the first and backward at
+    /// the last.
+    pub(crate) fn step_template(&mut self, forward: bool) {
+        let n = self.templates.len();
+        if n == 0 { return; }
+        let i = match self.active_template() {
+            Some(i) if forward => (i + 1) % n,
+            Some(i) => (i + n - 1) % n,
+            None if forward => 0,
+            None => n - 1,
+        };
+        self.apply_template(i);
+    }
+
     /// 指标模板: open the manager / the save-as dialog (also the screenshot hooks).
     pub(crate) fn show_tpl_manager(&mut self) { self.tpl_win = true; }
     pub(crate) fn show_tpl_save(&mut self, name: &str) { self.tpl_name = name.to_string(); self.tpl_win = true; }
@@ -439,6 +454,40 @@ mod tests {
         c.tpl_name = "新组合".into();
         c.save_template();
         assert_eq!(c.active_template(), Some(0));
+    }
+
+    #[test]
+    fn paging_steps_through_templates_and_wraps_at_both_ends() {
+        let mut c = Chart::default();
+        for (n, p) in [("a", Pane::Vol), ("b", Pane::Rsi), ("c", Pane::Macd)] {
+            c.templates.push(Template { name: n.into(), panes: vec![(p, true)], scripts: vec![], order: vec![], main: None, main_on: false });
+        }
+        c.apply_template(0);
+        assert_eq!(c.active_template(), Some(0));
+        c.step_template(true);
+        assert_eq!(c.active_template(), Some(1));
+        c.step_template(true);
+        assert_eq!(c.active_template(), Some(2));
+        c.step_template(true);
+        assert_eq!(c.active_template(), Some(0), "PageDown wraps from the last template to the first");
+        c.step_template(false);
+        assert_eq!(c.active_template(), Some(2), "PageUp wraps from the first template to the last");
+        c.step_template(false);
+        assert_eq!(c.active_template(), Some(1));
+        c.step_template(false);
+        assert_eq!(c.active_template(), Some(0));
+        // an edited layout matches no template: forward starts at the first, back at the last
+        c.panes = vec![];
+        assert_eq!(c.active_template(), None);
+        c.step_template(true);
+        assert_eq!(c.active_template(), Some(0));
+        c.panes = vec![];
+        c.step_template(false);
+        assert_eq!(c.active_template(), Some(2));
+        // no templates: nothing moves and nothing panics
+        let mut empty = Chart::default();
+        empty.step_template(true);
+        empty.step_template(false);
     }
 
     #[test]

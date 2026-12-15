@@ -644,6 +644,13 @@ impl App {
         let key = |a: Act| binds.iter().find(|b| b.act == a).and_then(|b| b.key.as_ref()).map_or(String::new(), |c| c.label());
         self.picker.keys = [key(Act::Picker), key(Act::PrevFav), key(Act::NextFav), key(Act::Star)];
         if ctx.egui_wants_keyboard_input() || ctx.memory(|m| m.top_modal_layer().is_some()) { return; }
+        // PageDown / PageUp step through the indicator templates, wrapping at both ends
+        let (next_tpl, prev_tpl) = ctx.input_mut(|i| (
+            i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown),
+            i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp),
+        ));
+        if next_tpl { self.chart.step_template(true); }
+        if prev_tpl { self.chart.step_template(false); }
         let acts = hotkeys::pressed(ctx, &binds);
         if acts.contains(&Act::Command) { ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_)))); }
         // Bloomberg: typing anywhere starts the command line (letters and digits; the key's text is kept)
