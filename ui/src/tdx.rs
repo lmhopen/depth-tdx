@@ -66,7 +66,7 @@ pub struct Tdx { name: String, overlay: bool, params: Vec<Param>, stmts: Vec<Stm
 #[derive(Clone)]
 enum Stmt {
     Assign(String, Expr),
-    Plot { name: String, e: Expr, color: Option<String>, hist: bool, nodraw: bool, style: crate::script::LineStyle },
+    Plot { name: String, e: Expr, color: Option<String>, hist: bool, nodraw: bool, style: crate::script::LineStyle, linethick: f64 },
     /// A drawing statement. `名称:STICKLINE(...)` also leaves the name bound (to a gap, as before), so a
     /// later `DRAWTEXT(名称, ...)` in the same formula keeps running instead of failing on an unknown name.
     Draw(String, Draw),
@@ -493,7 +493,7 @@ impl Parser {
                     let m = self.mods()?;
                     self.eat(&Tok::Semi);
                     let label = unit_label(&name, &args);
-                    return Ok(Stmt::Plot { name: label, e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style });
+                    return Ok(Stmt::Plot { name: label, e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style, linethick: m.linethick });
                 }
                 self.i = save;
             }
@@ -506,7 +506,7 @@ impl Parser {
                 // `名称:STICKLINE(...)`: Tongdaxin only uses the name as the drawing's label. Read as a
                 // plotted line it would be a gap (STICKLINE has no value), so the bars never showed.
                 if let Some(d) = paint_of(&e, &m, line)? { return Ok(Stmt::Draw(name, d)); }
-                return Ok(Stmt::Plot { name, e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style });
+                return Ok(Stmt::Plot { name, e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style, linethick: m.linethick });
             }
         }
         let e = self.expr()?;
@@ -517,7 +517,7 @@ impl Parser {
         if let Some(d) = paint_of(&e, &m, line)? { return Ok(Stmt::Draw(String::new(), d)); }
         // a naked condition line is a leftover stock-picking test, not a line to draw
         if is_logical(&e) { return Ok(Stmt::Draw(String::new(), Draw::Ignore)); }
-        Ok(Stmt::Plot { name: String::new(), e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style })
+        Ok(Stmt::Plot { name: String::new(), e, color: m.color, hist: m.hist, nodraw: m.nodraw, style: m.style, linethick: m.linethick })
     }
 
     /// Drop the rest of the current statement: copied formulas carry tails like `STICKLINE(...)*X`
@@ -839,7 +839,7 @@ impl<'a> Ev<'a> {
             self.at = at;
             match s {
                 Stmt::Assign(name, e) => { let v = self.eval(e)?; self.vars.insert(name.clone(), v); }
-                Stmt::Plot { name, e, color, hist, nodraw, style } => {
+                Stmt::Plot { name, e, color, hist, nodraw, style, linethick } => {
                     let v = self.eval(e)?;
                     self.vars.insert(name.clone(), v);
                     // `控仓(险):...` is also referenced as the call `控仓(险)`: the bare name finds it
@@ -850,7 +850,7 @@ impl<'a> Ev<'a> {
                     // NODRAW keeps its values for the legend, the drawing code skips the line itself;
                     // Tongdaxin's SAR paints itself, so NODRAW written after it does not hide the dots
                     let nodraw = *nodraw && !matches!(&e.k, EK::Call(f, _) if f == "SAR");
-                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw, style: *style, vals: self.vec(v), order: at });
+                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw, style: *style, width: *linethick as f32, vals: self.vec(v), order: at });
                 }
                 Stmt::Draw(name, d) => {
                     if !name.is_empty() {
@@ -2451,6 +2451,20 @@ B:A,COLORRED;", 6);
         let o = run("￥①:IF(C>O,60,0),LINETHICK3,COLORGRAY;", 8);
         assert_eq!(o.err, None);
         assert_eq!(o.plots[0].title, "￥①");
+    }
+
+    #[test]
+    fn line_thickness_rides_on_the_plot() {
+        // the last line of 新主力露底答: LINETHICK4 must reach the painter, not stop at the parser
+        let o = run("背离强度底:IF(VALUEWHEN(MACD<0,ABS(MACD)*1000/C)>100,100,VALUEWHEN(MACD<0,ABS(MACD)*1000/C)),COLORGREEN,LINETHICK4;", 12);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.len(), 1);
+        assert_eq!(o.plots[0].width, 4.0);
+        assert_eq!(o.plots[0].color.as_deref(), Some("#26c281"));
+        // bare plots stay the thin default; each LINETHICKn lands on its own line
+        let o = run("A:MA(C,5);\nB:MA(C,10),LINETHICK2;\nC:MA(C,20),LINETHICK7;", 8);
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.iter().map(|p| p.width).collect::<Vec<_>>(), [1.0, 2.0, 7.0]);
     }
 
     #[test]

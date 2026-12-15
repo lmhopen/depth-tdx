@@ -524,7 +524,7 @@ fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Colo
             let flush = |pts: &mut Vec<Pos2>, vals: &mut Vec<f64>, segs: &mut Vec<Vec<(Pos2, f64)>>| {
                 if pts.is_empty() { vals.clear(); return; }
                 if pts.len() > 1 { segs.push(pts.iter().copied().zip(vals.iter().copied()).collect()); }
-                pane::script_line(&clip, pts, col, pl.style);
+                pane::script_line(&clip, pts, col, pl.style, pl.width);
                 pts.clear();
                 vals.clear();
             };
@@ -572,7 +572,7 @@ mod tests {
     fn a_percentile_formula_lands_on_the_close_prices() {
         // closes 100..=200; the formula plots the percentile of each close plus the 0/100 guide lines
         let bars: Vec<Bar> = (0..=100).map(|i| Bar { c: 100.0 + i as f64, ..Default::default() }).collect();
-        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, nodraw: false, style: Default::default(), vals: vec![v; 101], order: 0 };
+        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, nodraw: false, style: Default::default(), width: 1.0, vals: vec![v; 101], order: 0 };
         let pct = |c: f64| (c - 100.0) / 100.0 * 100.0;
         let o = crate::script::Out {
             name: "pct".into(),
@@ -595,7 +595,7 @@ mod tests {
             let w = &bars[i.saturating_sub(4)..=i];
             w.iter().map(|b| b.c).sum::<f64>() / w.len() as f64
         }).collect();
-        let plot = crate::script::Plot { title: "MA5".into(), color: None, hist: false, nodraw: false, style: Default::default(), vals: ma, order: 0 };
+        let plot = crate::script::Plot { title: "MA5".into(), color: None, hist: false, nodraw: false, style: Default::default(), width: 1.0, vals: ma, order: 0 };
         let o = crate::script::Out { name: "MA".into(), plots: vec![plot], shapes: vec![], overlay: true, err: None };
         assert_eq!(close_fit(&o, &bars), None);
     }

@@ -1320,11 +1320,29 @@ mod tests {
     fn a_point_dot_line_paints_a_dot_at_each_bar() {
         let ctx = egui::Context::default();
         let pts = [pos2(10.0, 10.0), pos2(20.0, 20.0), pos2(30.0, 15.0)];
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| pane::script_line(ui.painter(), &pts, Color32::from_rgb(0xff, 0x4d, 0x4d), crate::script::LineStyle::PointDot));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| pane::script_line(ui.painter(), &pts, Color32::from_rgb(0xff, 0x4d, 0x4d), crate::script::LineStyle::PointDot, 1.0));
         out.textures_delta.clear();
         // three dots, not a joined path
         assert_eq!(out.shapes.iter().filter(|c| matches!(c.shape, egui::Shape::Circle(_))).count(), 3);
         assert!(!out.shapes.iter().any(|c| matches!(c.shape, egui::Shape::Path(_))));
+    }
+
+    #[test]
+    fn line_thickness_scales_the_stroke() {
+        let ctx = egui::Context::default();
+        let pts = [pos2(10.0, 10.0), pos2(20.0, 20.0)];
+        let stroke_w = |w: f32| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| pane::script_line(ui.painter(), &pts, Color32::from_rgb(0xff, 0x4d, 0x4d), crate::script::LineStyle::Line, w));
+            out.textures_delta.clear();
+            out.shapes.iter().find_map(|c| match &c.shape { egui::Shape::Path(p) => Some(p.stroke.width), _ => None }).unwrap_or(0.0)
+        };
+        let thin = stroke_w(1.0);
+        assert!(thin > 0.0, "the default line paints");
+        // LINETHICK4 is four times LINETHICK1; junk widths stay thin, and widths cap at 9
+        assert!((stroke_w(4.0) - thin * 4.0).abs() < 1e-4);
+        assert_eq!(stroke_w(f32::NAN), thin);
+        assert_eq!(stroke_w(0.0), thin);
+        assert_eq!(stroke_w(20.0), thin * 9.0);
     }
 
     #[test]

@@ -18,8 +18,9 @@ const LIVE_EVERY: Duration = Duration::from_secs(1);
 const SCAN_EVERY: Duration = Duration::from_secs(1);
 
 /// One line of a script: `nodraw` is a Tongdaxin `NODRAW` line — it draws nothing, but its name and
-/// value stay in the legend. `style` is the line style its formula asked for (`POINTDOT` and friends).
-pub struct Plot { pub title: String, pub color: Option<String>, pub hist: bool, pub nodraw: bool, pub style: LineStyle, pub vals: Vec<f64>, pub order: usize }
+/// value stay in the legend. `style` is the line style its formula asked for (`POINTDOT` and friends);
+/// `width` its `LINETHICKn` (1 = the thin default, 4 four times as heavy).
+pub struct Plot { pub title: String, pub color: Option<String>, pub hist: bool, pub nodraw: bool, pub style: LineStyle, pub width: f32, pub vals: Vec<f64>, pub order: usize }
 
 /// Tongdaxin line styles: plain, dashed (`DOTLINE`), a dot at each bar (`POINTDOT`), a small ring
 /// (`CIRCLEDOT`) or a small cross (`CROSSDOT`).
@@ -291,7 +292,7 @@ fn call<'js>(ctx: &Ctx<'js>, bars: &[Bar]) -> rquickjs::Result<Vec<Plot>> {
         if vals.len() < bars.len() { let mut v = vec![f64::NAN; bars.len() - vals.len()]; v.append(&mut vals); vals = v; }
         vals.drain(..vals.len() - bars.len());
         Ok(Plot { title: p.get::<_, Option<String>>("title")?.unwrap_or_else(|| if i == 0 { String::new() } else { format!("#{}", i + 1) }),
-            color: p.get("color")?, hist: p.get::<_, Option<String>>("style")?.as_deref() == Some("hist"), nodraw: false, style: LineStyle::default(), vals, order: i })
+            color: p.get("color")?, hist: p.get::<_, Option<String>>("style")?.as_deref() == Some("hist"), nodraw: false, style: LineStyle::default(), width: 1.0, vals, order: i })
     }).collect()
 }
 

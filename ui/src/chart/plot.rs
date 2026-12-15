@@ -168,7 +168,7 @@ impl Chart {
                     let flush = |pts: &mut Vec<Pos2>, vals: &mut Vec<f64>, segs: &mut Vec<Vec<(Pos2, f64)>>| {
                         if pts.is_empty() { vals.clear(); return; }
                         if pts.len() > 1 { segs.push(pts.iter().copied().zip(vals.iter().copied()).collect()); }
-                        pane::script_line(&clip, pts, col, pl.style);
+                        pane::script_line(&clip, pts, col, pl.style, pl.width);
                         pts.clear();
                         vals.clear();
                     };

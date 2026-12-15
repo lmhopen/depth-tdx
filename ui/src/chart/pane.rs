@@ -372,7 +372,7 @@ impl Chart {
                             if run.is_empty() { return; }
                             let pts: Vec<Pos2> = run.iter().map(|(j, v)| pos2(fr.x((i0 + j) as f32), y_of(*v, lo, hi, inner))).collect();
                             if run.len() > 1 { segs.push(pts.iter().copied().zip(run.iter().map(|(_, v)| *v)).collect()); }
-                            script_line(painter, &pts, col, pl.style);
+                            script_line(painter, &pts, col, pl.style, pl.width);
                             run.clear();
                         };
                         for (j, v) in pl.vals[i0..=i1].iter().enumerate() {
@@ -487,18 +487,22 @@ pub(super) fn paint_backdrop(painter: &egui::Painter, o: &crate::script::Out, k:
 }
 
 /// A formula line in the style its formula asked for (Tongdaxin's DOTLINE, POINTDOT, CIRCLEDOT and
-/// CROSSDOT): a dashed run, or a dot / ring / cross at every bar instead of a joined line.
-pub(super) fn script_line(p: &egui::Painter, pts: &[Pos2], col: Color32, style: crate::script::LineStyle) {
+/// CROSSDOT) and as heavy as `LINETHICKn` asked (`width`: 1 the thin default, 4 four times as heavy):
+/// a dashed run, or a dot / ring / cross at every bar instead of a joined line.
+pub(super) fn script_line(p: &egui::Painter, pts: &[Pos2], col: Color32, style: crate::script::LineStyle, width: f32) {
     use crate::script::LineStyle::*;
     if pts.is_empty() { return; }
+    // Tongdaxin's widths are 1..9; 0, negatives and NaN stay the thin default
+    let w = if width.is_finite() { width.clamp(1.0, 9.0) } else { 1.0 };
     match style {
-        Line => { if pts.len() > 1 { p.add(egui::Shape::line(pts.to_vec(), Stroke::new(1.2, col))); } }
-        DotLine => { if pts.len() > 1 { p.extend(egui::Shape::dashed_line(pts, Stroke::new(1.0, col), 2.0, 3.0)); } }
-        PointDot => for q in pts { p.circle_filled(*q, 1.2, col); },
-        CircleDot => for q in pts { p.circle_stroke(*q, 2.0, Stroke::new(1.0, col)); },
+        Line => { if pts.len() > 1 { p.add(egui::Shape::line(pts.to_vec(), Stroke::new(1.2 * w, col))); } }
+        DotLine => { if pts.len() > 1 { p.extend(egui::Shape::dashed_line(pts, Stroke::new(w, col), 2.0 * w, 3.0 * w)); } }
+        PointDot => for q in pts { p.circle_filled(*q, 1.2 * w, col); },
+        CircleDot => for q in pts { p.circle_stroke(*q, 2.0 * w, Stroke::new(w, col)); },
         CrossDot => for q in pts {
-            p.line_segment([*q + vec2(-2.0, -2.0), *q + vec2(2.0, 2.0)], Stroke::new(1.0, col));
-            p.line_segment([*q + vec2(-2.0, 2.0), *q + vec2(2.0, -2.0)], Stroke::new(1.0, col));
+            let r = 2.0 * w;
+            p.line_segment([*q + vec2(-r, -r), *q + vec2(r, r)], Stroke::new(w, col));
+            p.line_segment([*q + vec2(-r, r), *q + vec2(r, -r)], Stroke::new(w, col));
         }
     }
 }
