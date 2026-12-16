@@ -1,3 +1,4 @@
+{主图}
 {名称: BOLL 布林带}
 MID:MA(CLOSE,20);
 UPPER:MID+2*STD(CLOSE,20);

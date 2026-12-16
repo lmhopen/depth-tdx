@@ -2929,12 +2929,12 @@ B:A*2;", 6);
         let src = include_str!("../../assets/tdx_library/TDX技术_OI对比价格.tdx");
         let o = Tdx::parse(src, "x").unwrap().run(&b);
         assert_eq!(o.err, None);
-        assert_eq!(o.plots.len(), 2);
-        assert_eq!((o.plots[0].title.as_str(), o.plots[1].title.as_str()), ("价格涨幅(24)", "持仓涨幅(24)"));
+        let price = o.plots.iter().find(|p| p.title == "价格涨幅(24)").expect("price change line");
+        let oi = o.plots.iter().find(|p| p.title == "持仓涨幅(24)").expect("open interest change line");
         // 前 24 根没有参照点，与 JS 版一样留空
-        assert!(o.plots[0].vals[..24].iter().all(|v| v.is_nan()) && o.plots[1].vals[..24].iter().all(|v| v.is_nan()));
-        assert!((o.plots[0].vals[39] - (139.0 - 115.0) / 115.0 * 100.0).abs() < 1e-9);
-        assert!((o.plots[1].vals[39] - (1390.0 - 1150.0) / 1150.0 * 100.0).abs() < 1e-9);
+        assert!(price.vals[..24].iter().all(|v| v.is_nan()) && oi.vals[..24].iter().all(|v| v.is_nan()));
+        assert!((price.vals[39] - (139.0 - 115.0) / 115.0 * 100.0).abs() < 1e-9);
+        assert!((oi.vals[39] - (1390.0 - 1150.0) / 1150.0 * 100.0).abs() < 1e-9);
     }
 
     #[test]

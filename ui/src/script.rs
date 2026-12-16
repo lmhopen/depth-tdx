@@ -246,31 +246,81 @@ fn load(path: &Path, stem: &str, mtime: SystemTime, ver: u64) -> Script {
     }
     let mut name = stem.to_string();
     let mut overlay = false;
-    let kind = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|src| strip(&src, path)).and_then(|js| {
-        let rt = Runtime::new().map_err(|e| e.to_string())?;
-        rt.set_memory_limit(MEM);
-        rt.set_max_stack_size(STACK);
-        let d = deadline.clone();
-        rt.set_interrupt_handler(Some(Box::new(move || Instant::now() > *d.lock().unwrap())));
-        let ctx = Context::full(&rt).map_err(|e| e.to_string())?;
-        ctx.with(|ctx| {
-            let r = (|| -> rquickjs::Result<(Option<String>, bool)> {
-                ctx.eval::<(), _>(PRELUDE)?;
-                let (m, p) = Module::declare(ctx.clone(), stem, js)?.eval()?;
-                p.finish::<()>()?;
-                let ns = m.namespace()?;
-                let f: Function = ns.get("default")?;
-                ctx.globals().set("__main", f)?;
-                // meta.name is the display name, meta.overlay puts the script over the candles
-                let meta = ns.get::<_, Option<Object>>("meta")?;
-                let name = meta.as_ref().and_then(|m| m.get::<_, Option<String>>("name").ok().flatten());
-                let overlay = meta.as_ref().and_then(|m| m.get::<_, Option<bool>>("overlay").ok().flatten()).unwrap_or(false);
-                Ok((name, overlay))
-            })();
-            r.map_err(|x| describe(&ctx, x))
-        }).map(|(n, ov)| { if let Some(n) = n { name = n; } overlay = ov; Kind::Js { _rt: rt, ctx } })
+    let mut dl = deadline.clone();
+    let kind = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|src| {
+        let (rt, ctx, d, n, ov) = prepare_js(stem, &src, deadline.clone())?;
+        dl = d;
+        if let Some(n) = n { name = n; }
+        overlay = ov;
+        Ok(Kind::Js { _rt: rt, ctx })
     });
-    Script { mtime, ver, name, tdx: false, overlay, kind, deadline }
+    Script { mtime, ver, name, tdx: false, overlay, kind, deadline: dl }
+}
+
+/// Runs the TypeScript/JavaScript module in a fresh sandbox: type stripping, module evaluation,
+/// `meta` (name, overlay) and the default export stored as `__main` for `call`.
+fn prepare_js(stem: &str, src: &str, deadline: Arc<Mutex<Instant>>) -> Result<(Runtime, Context, Arc<Mutex<Instant>>, Option<String>, bool), String> {
+    let path = PathBuf::from(format!("{stem}.ts"));
+    let js = strip(src, &path)?;
+    let rt = Runtime::new().map_err(|e| e.to_string())?;
+    rt.set_memory_limit(MEM);
+    rt.set_max_stack_size(STACK);
+    let d = deadline.clone();
+    rt.set_interrupt_handler(Some(Box::new(move || Instant::now() > *d.lock().unwrap())));
+    let ctx = Context::full(&rt).map_err(|e| e.to_string())?;
+    let (name, overlay) = ctx.with(|ctx| {
+        let r = (|| -> rquickjs::Result<(Option<String>, bool)> {
+            ctx.eval::<(), _>(PRELUDE)?;
+            let (m, p) = Module::declare(ctx.clone(), stem, js)?.eval()?;
+            p.finish::<()>()?;
+            let ns = m.namespace()?;
+            let f: Function = ns.get("default")?;
+            ctx.globals().set("__main", f)?;
+            // meta.name is the display name, meta.overlay puts the script over the candles
+            let meta = ns.get::<_, Option<Object>>("meta")?;
+            let name = meta.as_ref().and_then(|m| m.get::<_, Option<String>>("name").ok().flatten());
+            let overlay = meta.as_ref().and_then(|m| m.get::<_, Option<bool>>("overlay").ok().flatten()).unwrap_or(false);
+            Ok((name, overlay))
+        })();
+        r.map_err(|x| describe(&ctx, x))
+    })?;
+    Ok((rt, ctx, deadline, name, overlay))
+}
+
+/// Checks a TypeScript/JavaScript indicator source and reads its `meta` without touching the files:
+/// syntax (types stripped), module evaluation and the default export.
+pub fn probe_meta(stem: &str, src: &str) -> Result<(Option<String>, bool), String> {
+    let deadline = Arc::new(Mutex::new(Instant::now() + BUDGET));
+    let (_rt, _ctx, _d, name, overlay) = prepare_js(stem, src, deadline)?;
+    Ok((name, overlay))
+}
+
+/// Test button of the TradingView editor: compiles the source and runs it over 300 synthetic bars,
+/// returning the plot titles (or the first error).
+pub fn test_source(stem: &str, src: &str) -> Result<Vec<String>, String> {
+    let deadline = Arc::new(Mutex::new(Instant::now() + BUDGET));
+    let (_rt, ctx, d, _name, _overlay) = prepare_js(stem, src, deadline)?;
+    *d.lock().unwrap() = Instant::now() + BUDGET;
+    let bars = sample_bars(300);
+    let plots = ctx.with(|ctx| call(&ctx, &bars).map_err(|x| describe(&ctx, x)))?;
+    Ok(plots.into_iter().map(|p| p.title).collect())
+}
+
+/// Bars for the editor's Test button: enough data for any window, every column finite and varying.
+fn sample_bars(n: usize) -> Vec<Bar> {
+    (0..n).map(|i| {
+        let x = i as f64;
+        let c = 100.0 + (x * 0.07).sin() * 5.0 + x * 0.05;
+        Bar {
+            t: i as i64 * 60_000, o: c - 0.2, h: c + 0.5, l: c - 0.5, c, vol: 10.0 + (x % 7.0),
+            oi: Some(1000.0 + (x * 0.7).sin() * 50.0), funding_h: Some(1e-5 * (x * 0.3).cos()),
+            funding_settled: Some(1e-5 * ((i / 8) as f64).sin()), basis_bps: Some((x * 0.2).sin()),
+            ls: Some(1.0 + (x * 0.1).cos() * 0.2),
+            liq_long: (i % 3) as f64, liq_short: (i % 5) as f64,
+            flow: depth::agg::Flow { ofi: if i % 2 == 0 { 1.0 } else { -3.0 }, add_bid: 5.0 + x % 4.0, rm_bid: 3.0, add_ask: 4.0, rm_ask: 2.0 + x % 3.0 },
+            ..Default::default()
+        }
+    }).collect()
 }
 
 /// TypeScript -> JavaScript: types stripped, nothing else lowered (QuickJS runs ES2023).

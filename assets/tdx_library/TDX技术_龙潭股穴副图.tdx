@@ -2,7 +2,7 @@
 {龙潭股穴副图原码}
 洗钱A:=(CLOSE-LLV(LOW,32))/(HHV(HIGH,32)-LLV(LOW,32))*1.2*CLOSE;
 洗钱B:=SMA(洗钱A,13,1);
-洗钱C:SMA(洗钱B,5.5,1.5),POINTDOT;
+洗钱C:SMA(洗钱B,5.5,1.5),POINTDOT,COLORWHITE;
 洗钱D:3*洗钱B-2*洗钱C;
 洗钱E:4*洗钱C-3*洗钱B;  
 量1:=EMA(洗钱A,3);

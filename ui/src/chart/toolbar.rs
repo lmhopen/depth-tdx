@@ -108,13 +108,25 @@ impl Chart {
             menu_head(ui, super::l("Scripts"));
             if !crate::script::on() { ui.label(RichText::new(super::l("Scripts are off in Settings")).font(prop(12.0)).color(warn())); }
             if all.is_empty() { ui.label(RichText::new(super::l("No scripts yet")).font(prop(12.0)).color(mu())); }
+            let mut edit: Option<String> = None;
             for (stem, name, err) in &all {
                 let mut on = self.scripts.contains(stem);
-                let r = ui.checkbox(&mut on, name.as_str());
-                let r = match err { Some(e) => { ui.label(RichText::new("!").color(warn())); r.on_hover_text(e.as_str()) } None => r.on_hover_text(format!("{stem}.ts")) };
-                if r.changed() { if on { self.scripts.push(stem.clone()) } else { self.scripts.retain(|s| s != stem) } }
+                ui.horizontal(|ui| {
+                    let r = ui.checkbox(&mut on, name.as_str());
+                    let r = match err { Some(e) => { ui.label(RichText::new("!").color(warn())); r.on_hover_text(e.as_str()) } None => r.on_hover_text(format!("{stem}.ts")) };
+                    if r.changed() { if on { self.scripts.push(stem.clone()) } else { self.scripts.retain(|s| s != stem) } }
+                    if ui.button(super::l("Edit")).clicked() { edit = Some(stem.clone()); }
+                });
+            }
+            if let Some(stem) = edit {
+                if let Some(d) = crate::script::dir() {
+                    if let Some(p) = ["ts", "js"].iter().map(|e| d.join(format!("{stem}.{e}"))).find(|p| p.exists()) {
+                        crate::tv_edit::open_file(&p);
+                    }
+                }
             }
             menu_sep(ui);
+            if ui.button(super::l("New TradingView indicator")).clicked() { crate::tv_edit::open_new(); }
             if ui.button(super::l("Open folder")).on_hover_text(super::l("TypeScript files; Depth reloads them on save")).clicked() {
                 if let Some(d) = crate::script::dir() { crate::settings::reveal(&d.join("depth.d.ts")); }
             }

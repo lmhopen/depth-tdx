@@ -163,5 +163,8 @@ This copy is not vanilla upstream:
   `ui/src/account.rs`. Read [修改说明.md](修改说明.md) (Chinese) before changing `ui/src/lib.rs`: it has the
   exact diff, how to restore the panel, and how to build on Windows (`cargo +1.98.1`, failing `aws-lc`
   workaround).
-- Smaller additions: indicator templates, a panic / fear-and-greed pane, UI skins, and a Windows program
-  icon (`assets/depth.ico`, embedded by `ui/build.rs`).
+- Smaller additions: indicator templates (78 layouts bundled in `assets/templates.json` and synced on
+  upgrade), a built-in TradingView indicator editor (Scripts menu, formula manager and pane context
+  menu; TypeScript/JavaScript with test-run, syntax check, auto meta rewrite, save to
+  `%APPDATA%\Depth\indicators\<name>.ts` and immediate chart reload), a panic / fear-and-greed pane,
+  UI skins, and a Windows program icon (`assets/depth.ico`, embedded by `ui/build.rs`).

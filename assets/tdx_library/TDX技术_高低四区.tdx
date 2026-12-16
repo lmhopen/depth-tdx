@@ -1,4 +1,5 @@
-{名称: 高低四区}
+{主图}
+{名称: TDX技术_高低四区}
 N:=120;
 K:=BARSLAST(CURRBARSCOUNT=N);
 GD:=CONST(IF(ISLASTBAR=1,HHV(H,K),0));

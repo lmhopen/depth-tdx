@@ -1,5 +1,7 @@
-{参数: N(2,500,24)}
+{参数: N(2,500,24); N2(-1000,1000,-10)}
 {名称: OI对比价格}
 {价格与未平仓合约量在最近 N 根 bar 的变化百分比。N 是根数：1 分钟图 24 约 24 分钟，5 分钟图 24 约 2 小时}
+0,COLORRED;
+{N2,COLORGREEN;}
 价格涨幅:(CLOSE-REF(CLOSE,N))/REF(CLOSE,N)*100,COLORWHITE,LINETHICK1;
 持仓涨幅:(OI-REF(OI,N))/REF(OI,N)*100,COLORYELLOW,LINETHICK1;

@@ -117,8 +117,13 @@ fn edit_item(it: &Item) -> Result<(), String> {
         crate::formula_edit::open(&it.name, tdx_stem(&it.key), it.file.as_deref());
         Ok(())
     } else if let Some(p) = &it.file {
-        crate::settings::reveal(p);
-        Ok(())
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ts") || e.eq_ignore_ascii_case("js")) {
+            crate::tv_edit::open_file(p);
+            Ok(())
+        } else {
+            crate::settings::reveal(p);
+            Ok(())
+        }
     } else {
         Err(crate::builtin::no_formula().to_string())
     }
@@ -240,6 +245,7 @@ pub fn show(ctx: &egui::Context) {
                         kit::button(ui, text, kit::Look::Secondary, kit::H, Some(150.0), on)
                     };
                     if b(ui, l("New"), true).clicked() { crate::formula_edit::open_new(); }
+                    if b(ui, l("New TradingView indicator"), true).clicked() { crate::tv_edit::open_new(); }
                     let why = if no_source { crate::builtin::no_formula() } else { l("Built-in indicator") };
                     if b(ui, l("Modify"), editable).on_disabled_hover_text(why).clicked() { modify = true; }
                     let (label, on) = if confirming { (l("Delete?"), editable) } else { (l("Delete"), editable) };
@@ -341,8 +347,11 @@ pub fn show(ctx: &egui::Context) {
                         Ok(()) => { let stem = crate::builtin::find(&it.key).map_or_else(|| it.name.clone(), |b| b.stem()); show = Some(stem.clone()); s.msg = format!("{} {stem}.tdx", l("Editable copy")); }
                         Err(e) => s.msg = e,
                     }
-                } else if k.starts_with("js:") || it.file.is_none() {
-                    // TypeScript indicators and the code-drawn built-ins are edited in their own place: the manager previews them
+                } else if k.starts_with("js:") && it.file.is_some() {
+                    // TradingView-style TypeScript indicators open in the built-in indicator editor
+                    if let Some(p) = &it.file { crate::tv_edit::open_file(p); }
+                } else if it.file.is_none() {
+                    // the code-drawn built-ins are edited in their own place: the manager previews them
                     s.sel = Some(k);
                     s.preview = true;
                 } else {
@@ -351,7 +360,7 @@ pub fn show(ctx: &egui::Context) {
             }
         }
         if show.is_some() { s.show = show; }
-        if m.should_close() && !crate::formula_edit::is_open() || close { s.open = false; }
+        if m.should_close() && !crate::formula_edit::is_open() && !crate::tv_edit::is_open() || close { s.open = false; }
     });
 }
 

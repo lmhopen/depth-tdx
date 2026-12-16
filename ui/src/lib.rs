@@ -27,6 +27,7 @@ mod tdx;
 mod tdx_library;
 mod formula;
 mod formula_edit;
+mod tv_edit;
 
 use eframe::egui::{self, Color32, Frame, Margin, RichText, Ui};
 use std::collections::HashMap;
@@ -1565,6 +1566,12 @@ impl App {
                 if n == "1" { formula_edit::open_new(); } else { formula_edit::open_file_stem(&n); }
             }
         }
+        // T1_TVEDIT=1 opens an empty TradingView indicator editor; =<stem> opens that .ts/.js file
+        if let Ok(n) = std::env::var("T1_TVEDIT") {
+            if !self.shot_sent && self.started.elapsed().as_secs() < 2 {
+                if n == "1" { tv_edit::open_new(); } else { tv_edit::open_file_stem(&n); }
+            }
+        }
         // T1_CLEAR=1 runs 删除当前指标 once (screenshots)
         if std::env::var("T1_CLEAR").is_ok() { if !self.shot_sent && self.started.elapsed().as_secs() < 2 { self.chart.clear_main_ind(); } }
         // T1_IND=1 opens 选择主图指标, =2 临时叠加其它指标 (screenshots)
@@ -1614,6 +1621,9 @@ impl App {
         // a built-in indicator just edited now lives in a formula copy: the chart draws that copy
         if let Some(stem) = formula::take_show() { self.chart.show_copy(&stem); }
         formula_edit::show(&ctx);
+        tv_edit::show(&ctx);
+        // an indicator saved in the TradingView editor is shown on the chart at once
+        if let Some(stem) = tv_edit::take_show() { self.chart.show_copy(&stem); }
         let n = layout_cells(&self.layout, egui::Rect::NOTHING).len();
         if !self.indices_open && self.idx_view.is_none() {
             self.eng.ensure_tf(chart::native_tf(self.chart.tf) as u32, &ctx);

@@ -154,8 +154,8 @@ impl Chart {
         if tdx.exists() {
             crate::formula_edit::open(&name, stem, Some(&tdx));
         } else {
-            let js = dir.join(format!("{stem}.ts"));
-            if js.exists() { crate::settings::reveal(&js); }
+            let js = ["ts", "js"].iter().map(|e| dir.join(format!("{stem}.{e}"))).find(|p| p.exists());
+            if let Some(js) = js { crate::tv_edit::open_file(&js); }
         }
     }
 

@@ -1,5 +1,5 @@
 {主图}
-{参数: 沉睡周期(3,100,3); 沉睡振幅(5,30,5); 三金叉周期(3,20,3)}
+{参数: 沉睡周期(3,100,3); 沉睡振幅(5,30,5); 三金叉周期(3,20,3); N1(0,1000,25)}
 {名称: 鳄鱼三线P}
 {公式名称: 鳄鱼三线Z
 公式描述: 
@@ -25,9 +25,9 @@ X_1:=CLOSE>REF(CLOSE,1);
 X_2:=VOL<REF(VOL,1);
 X_3:=X_1 AND X_2;
 DRAWICON(X_3 AND 0,LOW,38);
-MA1:MA(CLOSE,5),COLORRED;
-MA2:MA(CLOSE,8),COLORYELLOW;
-MA3:MA(CLOSE,13),COLORBLUE;
+MA1:MA(CLOSE,N1),COLORRED;
+MA2:=MA(CLOSE,8),COLORYELLOW;
+MA3:=MA(CLOSE,13),COLORBLUE;
 X_4:=MA(CLOSE,5);
 X_5:=MA(CLOSE,8);
 X_6:=MA(CLOSE,13);
