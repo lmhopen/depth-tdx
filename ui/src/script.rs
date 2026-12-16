@@ -367,6 +367,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("liquidation_skew.ts", include_str!("../../assets/indicators/liquidation_skew.ts")),
     ("book_pressure.ts", include_str!("../../assets/indicators/book_pressure.ts")),
     ("vp_poc.ts", include_str!("../../assets/indicators/vp_poc.ts")),
+    ("obv_st.ts", include_str!("../../assets/indicators/obv_st.ts")),
     ("tdx_macd.tdx", include_str!("../../assets/indicators/tdx_macd.tdx")),
     ("tdx_boll.tdx", include_str!("../../assets/indicators/tdx_boll.tdx")),
     ("tdx_buy_sell.tdx", include_str!("../../assets/indicators/tdx_buy_sell.tdx")),
@@ -533,6 +534,23 @@ mod tests {
         for p in &o.plots { assert_eq!(p.vals.len(), 300); assert!(p.vals.iter().all(|v| v.is_finite())); }
         let (poc, vah, val) = (o.plots[0].vals[0], o.plots[1].vals[0], o.plots[2].vals[0]);
         assert!(vah >= poc && poc >= val && vah > val, "{poc} {vah} {val}");
+    }
+
+    /// The converted OBV strength: OBV adds the bar's volume on up bars, and ST = OBV / MA(OBV) * 100.
+    #[test]
+    fn obv_st_measures_obv_against_its_average() {
+        let src = EXAMPLES.iter().find(|(f, _)| *f == "obv_st.ts").expect("the example is bundled").1;
+        let o = eval(src, &bars(300));
+        assert_eq!(o.err, None);
+        assert!(!o.overlay);
+        assert_eq!(o.plots.len(), 5);
+        let obv = &o.plots[0].vals;
+        // closes rise each bar and every bar trades 2: OBV is 0, 2, 4, ...
+        assert!((obv[1] - 2.0).abs() < 1e-9 && (obv[10] - 20.0).abs() < 1e-9);
+        // OBV 0..38 averages 19, so ST at the first full window is 38 / 19 * 100
+        assert!((o.plots[2].vals[19] - 200.0).abs() < 1e-9, "{}", o.plots[2].vals[19]);
+        assert!(o.plots[2].vals[18].is_nan(), "no ST before the MA is full");
+        assert!(o.plots[4].vals.iter().all(|v| (*v - 100.0).abs() < 1e-9), "the 100 baseline is flat");
     }
 
     #[test]
