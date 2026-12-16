@@ -40,10 +40,10 @@ const SUB_H: f32 = 70.0;
 /// The shortest a sub-pane may be made by dragging its divider (its legend row still fits).
 const MIN_PANE: f32 = 28.0;
 /// Every chart interval (minutes), shortest first; the last two sit in the toolbar's menu.
-const TFS: [(i64, &str); 15] = [(1, "1m"), (5, "5m"), (15, "15m"), (30, "30m"), (60, "1H"), (120, "2H"),
+const TFS: [(i64, &str); 16] = [(1, "1m"), (3, "3m"), (5, "5m"), (15, "15m"), (30, "30m"), (60, "1H"), (120, "2H"),
     (240, "4H"), (360, "6H"), (720, "12H"), (1440, "1D"), (10080, "1W"), (43200, "1MO"), (129600, "3MO"),
     (259200, "6MO"), (525600, "1Y")];
-const TF_QUICK: usize = 13;
+const TF_QUICK: usize = 14;
 
 /// The venue-native history interval an interval is built from (venues serve 1/5/15/60/240m;
 /// everything else is resampled from the largest of those that divides it).
@@ -1057,7 +1057,8 @@ mod tests {
     fn the_interval_pills_go_short_to_long() {
         let mins: Vec<i64> = TFS.iter().map(|t| t.0).collect();
         assert!(mins.windows(2).all(|w| w[0] < w[1]), "{mins:?}");
-        assert!(!mins.contains(&3), "3m was dropped");
+        assert!(mins.contains(&3), "3m belongs between 1m and 5m");
+        assert_eq!(&mins[..3], &[1, 3, 5]);
         assert_eq!(TFS[TF_QUICK].1, "6MO", "only half-year and year fold into the menu");
     }
 
