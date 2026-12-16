@@ -164,8 +164,10 @@ impl Tdx {
     /// `run` with tuned parameter values (name -> value); a name not in `values` keeps its default.
     pub fn run_with(&self, bars: &[Bar], values: &std::collections::BTreeMap<String, f64>) -> Out {
         // parameters are constants the formula reads by name, before any assignment
-        let vars = self.params.iter().map(|p| (p.name.clone(), Val::Num(values.get(&p.name).copied().unwrap_or(p.def)))).collect();
-        let mut ev = Ev { bars, n: bars.len(), vars, arena: vec![], shapes: vec![], at: 0 };
+        let params: Vec<(String, f64)> = self.params.iter()
+            .map(|p| (p.name.clone(), values.get(&p.name).copied().unwrap_or(p.def))).collect();
+        let vars = params.iter().map(|(n, v)| (n.clone(), Val::Num(*v))).collect();
+        let mut ev = Ev { bars, n: bars.len(), params, vars, arena: vec![], shapes: vec![], at: 0 };
         match ev.exec(&self.stmts) {
             Ok(plots) => Out { name: self.name.clone(), plots, shapes: ev.shapes, overlay: self.overlay, err: None },
             Err(e) => Out { name: self.name.clone(), plots: vec![], shapes: vec![], overlay: self.overlay, err: Some(e) },
@@ -816,14 +818,42 @@ fn draw(name: &str, args: Vec<Expr>, color: Option<String>, linethick: f64, line
 
 // ---------------------------------------------------------------------- values
 
+/// The formula's parameters with the values this run uses, in table order.
 struct Ev<'a> {
     bars: &'a [Bar],
     n: usize,
+    params: Vec<(String, f64)>,
     vars: HashMap<String, Val>,
     arena: Vec<Rc<Vec<f64>>>,
     shapes: Vec<Painted>,
     /// the statement being executed, its paint order
     at: usize,
+}
+
+/// A plotted variable's legend title: its own name plus the values of the formula parameters its
+/// expression reads, in first-use order (`MA1(7)`, `X(5,25)`).
+fn plot_title(name: &str, e: &Expr, params: &[(String, f64)]) -> String {
+    if name.is_empty() || params.is_empty() { return name.to_string(); }
+    let mut used: Vec<&str> = vec![];
+    fn walk<'a>(e: &'a Expr, params: &[(String, f64)], used: &mut Vec<&'a str>) {
+        match &e.k {
+            EK::Var(n) => {
+                if params.iter().any(|(p, _)| p == n) && !used.contains(&n.as_str()) { used.push(n); }
+            }
+            EK::Neg(x) | EK::Not(x) | EK::Period(x, _) => walk(x, params, used),
+            EK::Bin(_, a, b) => { walk(a, params, used); walk(b, params, used); }
+            EK::Call(_, args) => for a in args { walk(a, params, used); },
+            EK::Num(_) | EK::Str(_) => {}
+        }
+    }
+    walk(e, params, &mut used);
+    if used.is_empty() { return name.to_string(); }
+    let fmt = |v: f64| if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") };
+    let vals: Vec<String> = used.iter().map(|n| {
+        let v = params.iter().find(|(p, _)| p == n).map(|(_, v)| *v).unwrap_or(f64::NAN);
+        fmt(v)
+    }).collect();
+    format!("{name}({})", vals.join(","))
 }
 
 impl<'a> Ev<'a> {
@@ -850,7 +880,7 @@ impl<'a> Ev<'a> {
                     // NODRAW keeps its values for the legend, the drawing code skips the line itself;
                     // Tongdaxin's SAR paints itself, so NODRAW written after it does not hide the dots
                     let nodraw = *nodraw && !matches!(&e.k, EK::Call(f, _) if f == "SAR");
-                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw, style: *style, width: *linethick as f32, tag: None, vals: self.vec(v), order: at });
+                    plots.push(Plot { title: plot_title(name, e, &self.params), color: color.clone(), hist: *hist, nodraw, style: *style, width: *linethick as f32, tag: None, vals: self.vec(v), order: at });
                 }
                 Stmt::Draw(name, d) => {
                     if !name.is_empty() {
@@ -2548,7 +2578,7 @@ P:CCI(14);", 40);
         assert_eq!(o.shapes.len(), 12);
         assert!(matches!(&o.shapes[0].shape, Shape::Band { .. }));
         // the anchor is the volume-weighted average price: finite once its window fills
-        assert_eq!(o.plots[0].title, "锚");
+        assert_eq!(o.plots[0].title, "锚(120)");
         assert!(o.plots[0].vals[150..].iter().all(|v| v.is_finite()));
         // the 100x long band sits 1 % under the anchor
         let Shape::Band { a, b, .. } = &o.shapes[0].shape else { panic!("a band") };
@@ -2778,6 +2808,21 @@ B:A*2;", 6);
         assert!(!o.plots[0].nodraw);
     }
 
+    /// A plotted variable carries the values of the parameters its expression reads; hidden
+    /// assignments never show, and fixed numbers or unrelated variables add no parentheses.
+    #[test]
+    fn plotted_variables_show_the_parameter_values_they_use() {
+        let src = "{参数: N1(1,100,7); N2(1,100,25)}\nMA1:MA(CLOSE,N1);\nH:=MA(CLOSE,N2);\nBOTH:MA(CLOSE,N1)+MA(CLOSE,N2);\nFIXED:MA(CLOSE,5);\nUNUSED:MA(CLOSE,N2);";
+        let t = Tdx::parse(src, "x").unwrap();
+        let o = t.run(&bars(30));
+        assert_eq!(o.err, None);
+        assert_eq!(o.plots.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["MA1(7)", "BOTH(7,25)", "FIXED", "UNUSED(25)"]);
+        // tuned values replace the defaults in the title
+        let vals = std::collections::BTreeMap::from([("N1".to_string(), 10.0), ("N2".to_string(), 12.5)]);
+        let o = t.run_with(&bars(30), &vals);
+        assert_eq!(o.plots.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(), ["MA1(10)", "BOTH(10,12.5)", "FIXED", "UNUSED(12.5)"]);
+    }
+
     #[test]
     fn overlay_and_name_meta() {
         let t = Tdx::parse("{名称: 我的主图}\n{主图}\nMA5:MA(C,5);", "x").unwrap();
@@ -2885,7 +2930,7 @@ B:A*2;", 6);
         let o = Tdx::parse(src, "x").unwrap().run(&b);
         assert_eq!(o.err, None);
         assert_eq!(o.plots.len(), 2);
-        assert_eq!((o.plots[0].title.as_str(), o.plots[1].title.as_str()), ("价格涨幅", "持仓涨幅"));
+        assert_eq!((o.plots[0].title.as_str(), o.plots[1].title.as_str()), ("价格涨幅(24)", "持仓涨幅(24)"));
         // 前 24 根没有参照点，与 JS 版一样留空
         assert!(o.plots[0].vals[..24].iter().all(|v| v.is_nan()) && o.plots[1].vals[..24].iter().all(|v| v.is_nan()));
         assert!((o.plots[0].vals[39] - (139.0 - 115.0) / 115.0 * 100.0).abs() < 1e-9);
