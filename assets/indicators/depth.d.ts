@@ -2,11 +2,13 @@
 // A script is a module whose default export takes the chart's bars and returns plots:
 //
 //   /// <reference path="./depth.d.ts" />
-//   export const meta = { name: "My indicator" };
+//   export const meta = { name: "My indicator", overlay: true };
 //   export default function (d: Data): Plot[] { return [plot(ta.ema(d.close, 20))]; }
 //
-// Every column has one value per chart bar, oldest first, at the chart's interval and source (one venue or the
-// aggregate). NaN = no data for that bar. Missing values in a plot leave a gap.
+// `meta.overlay: true` draws the plots on the price plot instead of a sub-pane (for volume profiles,
+// support / resistance levels, ...). Every column has one value per chart bar, oldest first, at the chart's
+// interval and source (one venue or the aggregate). NaN = no data for that bar. Missing values in a plot
+// leave a gap.
 
 interface Data {
   /** bar open time, ms since 1970 (UTC) */ t: Float64Array;
@@ -29,8 +31,13 @@ interface PlotOptions {
   title?: string;
   /** "#rrggbb", or a theme color: "up" | "down" | "accent" | "warn" | "purple" | "fg" | "muted" */
   color?: string;
-  /** "line" (default) or "hist" (bars from zero, up / down colored unless a color is given) */
-  style?: "line" | "hist";
+  /** "line" (default), "hist" (bars from zero, up / down colored unless a color is given), or a line
+   *  style: "dash", "dot", "circle", "cross" */
+  style?: "line" | "hist" | "dash" | "dot" | "circle" | "cross";
+  /** line width, 1 (thin) to 4 */
+  width?: number;
+  /** true: no line, but the legend still names the value (like Tongdaxin's NODRAW) */
+  nodraw?: boolean;
 }
 
 interface Plot extends PlotOptions { values: Series; }

@@ -33,7 +33,7 @@ pub struct Out { pub name: String, pub plots: Vec<Plot>, pub shapes: Vec<crate::
 
 enum Kind { Js { _rt: Runtime, ctx: Context }, Tdx(crate::tdx::Tdx) }
 
-struct Script { mtime: SystemTime, ver: u64, name: String, tdx: bool, kind: Result<Kind, String>, deadline: Arc<Mutex<Instant>> }
+struct Script { mtime: SystemTime, ver: u64, name: String, tdx: bool, overlay: bool, kind: Result<Kind, String>, deadline: Arc<Mutex<Instant>> }
 
 #[derive(Default)]
 struct Engine {
@@ -107,8 +107,7 @@ pub fn tdx_list() -> Vec<(String, String, Option<String>, bool)> {
         e.scan();
         let ran = |k: &str| e.cache.iter().filter(|((s, _), _)| s == k).max_by_key(|(_, c)| c.3).and_then(|(_, c)| c.4.err.clone());
         let mut v: Vec<_> = e.scripts.iter().filter(|(_, s)| s.tdx).map(|(k, s)| {
-            let ov = matches!(&s.kind, Ok(Kind::Tdx(t)) if t.overlay());
-            (k.clone(), s.name.clone(), s.kind.as_ref().err().cloned().or_else(|| ran(k)), ov)
+            (k.clone(), s.name.clone(), s.kind.as_ref().err().cloned().or_else(|| ran(k)), s.overlay)
         }).collect();
         v.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
         v
@@ -155,7 +154,7 @@ pub fn set_overlay(stem: &str, on: bool) -> Result<(), String> {
 pub fn draws_on_main(stem: &str) -> bool {
     ENGINE.with_borrow_mut(|e| {
         e.scan();
-        matches!(e.scripts.get(stem).map(|s| &s.kind), Some(Ok(Kind::Tdx(t))) if t.overlay())
+        e.scripts.get(stem).is_some_and(|s| s.overlay)
     })
 }
 
@@ -182,8 +181,8 @@ pub fn run_with(stem: &str, key: &str, bars: &[Bar], params: &std::collections::
             Ok(Kind::Js { ctx, .. }) => {
                 *s.deadline.lock().unwrap() = Instant::now() + BUDGET;
                 match ctx.with(|ctx| call(&ctx, bars).map_err(|x| describe(&ctx, x))) {
-                    Ok(plots) => Out { name: s.name.clone(), plots, shapes: vec![], overlay: false, err: None },
-                    Err(err) => Out { name: s.name.clone(), plots: vec![], shapes: vec![], overlay: false, err: Some(err) },
+                    Ok(plots) => Out { name: s.name.clone(), plots, shapes: vec![], overlay: s.overlay, err: None },
+                    Err(err) => Out { name: s.name.clone(), plots: vec![], shapes: vec![], overlay: s.overlay, err: Some(err) },
                 }
             }
         });
@@ -218,13 +217,14 @@ impl Engine {
 fn load(path: &Path, stem: &str, mtime: SystemTime, ver: u64) -> Script {
     let deadline = Arc::new(Mutex::new(Instant::now() + BUDGET));
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tdx")) {
-        let (name, kind) = match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|src| crate::tdx::Tdx::parse(&src, stem)) {
-            Ok(t) => (t.name().to_string(), Ok(Kind::Tdx(t))),
-            Err(e) => (stem.to_string(), Err(e)),
+        let (name, overlay, kind) = match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|src| crate::tdx::Tdx::parse(&src, stem)) {
+            Ok(t) => { let (n, ov) = (t.name().to_string(), t.overlay()); (n, ov, Ok(Kind::Tdx(t))) }
+            Err(e) => (stem.to_string(), false, Err(e)),
         };
-        return Script { mtime, ver, name, tdx: true, kind, deadline };
+        return Script { mtime, ver, name, tdx: true, overlay, kind, deadline };
     }
     let mut name = stem.to_string();
+    let mut overlay = false;
     let kind = std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|src| strip(&src, path)).and_then(|js| {
         let rt = Runtime::new().map_err(|e| e.to_string())?;
         rt.set_memory_limit(MEM);
@@ -233,19 +233,23 @@ fn load(path: &Path, stem: &str, mtime: SystemTime, ver: u64) -> Script {
         rt.set_interrupt_handler(Some(Box::new(move || Instant::now() > *d.lock().unwrap())));
         let ctx = Context::full(&rt).map_err(|e| e.to_string())?;
         ctx.with(|ctx| {
-            let r = (|| -> rquickjs::Result<Option<String>> {
+            let r = (|| -> rquickjs::Result<(Option<String>, bool)> {
                 ctx.eval::<(), _>(PRELUDE)?;
                 let (m, p) = Module::declare(ctx.clone(), stem, js)?.eval()?;
                 p.finish::<()>()?;
                 let ns = m.namespace()?;
                 let f: Function = ns.get("default")?;
                 ctx.globals().set("__main", f)?;
-                Ok(ns.get::<_, Option<Object>>("meta")?.and_then(|m| m.get::<_, Option<String>>("name").ok().flatten()))
+                // meta.name is the display name, meta.overlay puts the script over the candles
+                let meta = ns.get::<_, Option<Object>>("meta")?;
+                let name = meta.as_ref().and_then(|m| m.get::<_, Option<String>>("name").ok().flatten());
+                let overlay = meta.as_ref().and_then(|m| m.get::<_, Option<bool>>("overlay").ok().flatten()).unwrap_or(false);
+                Ok((name, overlay))
             })();
             r.map_err(|x| describe(&ctx, x))
-        }).map(|n| { if let Some(n) = n { name = n; } Kind::Js { _rt: rt, ctx } })
+        }).map(|(n, ov)| { if let Some(n) = n { name = n; } overlay = ov; Kind::Js { _rt: rt, ctx } })
     });
-    Script { mtime, ver, name, tdx: false, kind, deadline }
+    Script { mtime, ver, name, tdx: false, overlay, kind, deadline }
 }
 
 /// TypeScript -> JavaScript: types stripped, nothing else lowered (QuickJS runs ES2023).
@@ -292,7 +296,15 @@ fn call<'js>(ctx: &Ctx<'js>, bars: &[Bar]) -> rquickjs::Result<Vec<Plot>> {
         if vals.len() < bars.len() { let mut v = vec![f64::NAN; bars.len() - vals.len()]; v.append(&mut vals); vals = v; }
         vals.drain(..vals.len() - bars.len());
         Ok(Plot { title: p.get::<_, Option<String>>("title")?.unwrap_or_else(|| if i == 0 { String::new() } else { format!("#{}", i + 1) }),
-            color: p.get("color")?, hist: p.get::<_, Option<String>>("style")?.as_deref() == Some("hist"), nodraw: false, style: LineStyle::default(), width: 1.0, vals, order: i })
+            color: p.get("color")?, hist: p.get::<_, Option<String>>("style")?.as_deref() == Some("hist"), nodraw: p.get::<_, Option<bool>>("nodraw")?.unwrap_or(false),
+            style: match p.get::<_, Option<String>>("style")?.as_deref() {
+                Some("dash" | "dashed") => LineStyle::DotLine,
+                Some("dot" | "dotted") => LineStyle::PointDot,
+                Some("circle") => LineStyle::CircleDot,
+                Some("cross") => LineStyle::CrossDot,
+                _ => LineStyle::default(),
+            },
+            width: p.get::<_, Option<f64>>("width")?.unwrap_or(1.0).clamp(1.0, 4.0) as f32, vals, order: i })
     }).collect()
 }
 
@@ -352,6 +364,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("oi_vs_price.ts", include_str!("../../assets/indicators/oi_vs_price.ts")),
     ("liquidation_skew.ts", include_str!("../../assets/indicators/liquidation_skew.ts")),
     ("book_pressure.ts", include_str!("../../assets/indicators/book_pressure.ts")),
+    ("vp_poc.ts", include_str!("../../assets/indicators/vp_poc.ts")),
     ("tdx_macd.tdx", include_str!("../../assets/indicators/tdx_macd.tdx")),
     ("tdx_boll.tdx", include_str!("../../assets/indicators/tdx_boll.tdx")),
     ("tdx_buy_sell.tdx", include_str!("../../assets/indicators/tdx_buy_sell.tdx")),
@@ -395,7 +408,7 @@ mod tests {
     fn bars(n: usize) -> Vec<Bar> {
         (0..n).map(|i| {
             let x = i as f64;
-            Bar { t: i as i64 * 60_000, c: 100.0 + x, vol: 2.0, oi: Some(1_000.0 + (x * 0.7).sin() * 50.0), funding_h: (i > 250).then(|| 1e-5 * (x * 0.3).cos()), funding_settled: Some(1e-5 * ((i / 8) as f64).sin()),
+            Bar { t: i as i64 * 60_000, o: 100.0 + x, h: 101.0 + x, l: 99.0 + x, c: 100.0 + x, vol: 2.0, oi: Some(1_000.0 + (x * 0.7).sin() * 50.0), funding_h: (i > 250).then(|| 1e-5 * (x * 0.3).cos()), funding_settled: Some(1e-5 * ((i / 8) as f64).sin()),
                   liq_long: (i % 3) as f64, liq_short: (i % 5) as f64,
                   flow: depth::agg::Flow { ofi: if i % 2 == 0 { 1.0 } else { -3.0 }, add_bid: 5.0 + x % 4.0, rm_bid: 3.0, add_ask: 4.0, rm_ask: 2.0 + x % 3.0 },
                   ..Default::default() }
@@ -412,13 +425,13 @@ mod tests {
         let s = load(&p, "x", SystemTime::UNIX_EPOCH, 1);
         let _ = std::fs::remove_dir_all(&d);
         match &s.kind {
-            Err(e) => Out { name: s.name.clone(), plots: vec![], shapes: vec![], overlay: false, err: Some(e.clone()) },
+            Err(e) => Out { name: s.name.clone(), plots: vec![], shapes: vec![], overlay: s.overlay, err: Some(e.clone()) },
             Ok(Kind::Tdx(t)) => t.run(b),
             Ok(Kind::Js { ctx, .. }) => {
                 *s.deadline.lock().unwrap() = Instant::now() + BUDGET;
                 match ctx.with(|ctx| call(&ctx, b).map_err(|x| describe(&ctx, x))) {
-                    Ok(plots) => Out { name: s.name.clone(), plots, shapes: vec![], overlay: false, err: None },
-                    Err(e) => Out { name: s.name.clone(), plots: vec![], shapes: vec![], overlay: false, err: Some(e) },
+                    Ok(plots) => Out { name: s.name.clone(), plots, shapes: vec![], overlay: s.overlay, err: None },
+                    Err(e) => Out { name: s.name.clone(), plots: vec![], shapes: vec![], overlay: s.overlay, err: Some(e) },
                 }
             }
         }
@@ -495,9 +508,32 @@ mod tests {
         err("throw new Error('boom'); export default () => [];");
     }
 
+    /// A JS plot can land on the price plot (`meta.overlay`) and carry a line style, width or NODRAW.
     #[test]
-    fn ta_matches_by_hand() {
-        let o = eval("export default (d: Data) => [plot(ta.sma(d.close, 3)), plot(ta.change(d.close, 2)), plot([1, 2])];", &bars(5));
+    fn js_plots_can_overlay_and_style_lines() {
+        let src = r#"export const meta = { name: "x", overlay: true };
+            export default () => [plot([1, 2], { style: "dash", width: 3, nodraw: true })];"#;
+        let o = eval(src, &bars(5));
+        assert!(o.overlay && o.err.is_none(), "{:?}", o.err);
+        let p = &o.plots[0];
+        assert!(p.style == LineStyle::DotLine && (p.width - 3.0).abs() < 1e-6 && p.nodraw);
+    }
+
+    /// The converted volume profile: POC, VAH and VAL as flat lines over the chart, POC inside the value area.
+    #[test]
+    fn vp_poc_finds_levels() {
+        let src = EXAMPLES.iter().find(|(f, _)| *f == "vp_poc.ts").expect("the example is bundled").1;
+        let o = eval(src, &bars(300));
+        assert_eq!(o.err, None);
+        assert!(o.overlay);
+        assert!(o.plots.len() >= 3, "{}", o.plots.len());
+        for p in &o.plots { assert_eq!(p.vals.len(), 300); assert!(p.vals.iter().all(|v| v.is_finite())); }
+        let (poc, vah, val) = (o.plots[0].vals[0], o.plots[1].vals[0], o.plots[2].vals[0]);
+        assert!(vah >= poc && poc >= val && vah > val, "{poc} {vah} {val}");
+    }
+
+    #[test]
+    fn ta_matches_by_hand() {        let o = eval("export default (d: Data) => [plot(ta.sma(d.close, 3)), plot(ta.change(d.close, 2)), plot([1, 2])];", &bars(5));
         let v: Vec<Vec<f64>> = o.plots.iter().map(|p| p.vals.clone()).collect();
         assert!(v[0][..2].iter().all(|x| x.is_nan()));
         assert_eq!(v[0][2..], [101.0, 102.0, 103.0]);
