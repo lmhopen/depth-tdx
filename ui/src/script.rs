@@ -83,6 +83,27 @@ fn install_library(d: &Path) {
     let _ = std::fs::write(marker, crate::tdx_library::LIBRARY.len().to_string());
 }
 
+/// Writes the bundled example scripts an older install does not have: a newer template pack names
+/// them (OBV, the volume profile) and a folder created by an older build lacks the files.
+pub fn install_examples(d: &Path) {
+    for &(f, src) in EXAMPLES {
+        let p = d.join(f);
+        if !p.exists() { let _ = std::fs::write(p, src); }
+    }
+}
+
+/// Puts the `{主图}` marker back on installed Tongdaxin formulas the bundle draws over the candles:
+/// older installs wrote these files without it, so templates opened their main indicator as a sub-pane.
+pub fn mark_overlays(d: &Path) {
+    for (f, src) in crate::tdx_library::LIBRARY {
+        if !crate::tdx::overlay_src(src) { continue; }
+        let p = d.join(f);
+        let Ok(cur) = std::fs::read_to_string(&p) else { continue };
+        if crate::tdx::overlay_src(&cur) { continue; }
+        let _ = std::fs::write(&p, format!("{{主图}}\n{cur}"));
+    }
+}
+
 /// The indicators folder; created on first use with the type declarations and one example.
 pub fn dir() -> Option<PathBuf> {
     let d = depth::sys::data_dir()?.join("indicators");
@@ -551,6 +572,22 @@ mod tests {
         assert!((o.plots[2].vals[19] - 200.0).abs() < 1e-9, "{}", o.plots[2].vals[19]);
         assert!(o.plots[2].vals[18].is_nan(), "no ST before the MA is full");
         assert!(o.plots[4].vals.iter().all(|v| (*v - 100.0).abs() < 1e-9), "the 100 baseline is flat");
+    }
+
+    /// An install that wrote a bundled main-chart formula without `{主图}` gets the marker back,
+    /// its own formula body untouched.
+    #[test]
+    fn mark_overlays_restores_the_main_chart_marker() {
+        let d = std::env::temp_dir().join(format!("depth-marks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (f, _) = crate::tdx_library::LIBRARY.iter().find(|(_, s)| crate::tdx::overlay_src(s)).expect("an overlay formula");
+        std::fs::write(d.join(f), "MA5:MA(C,5);").unwrap();
+        mark_overlays(&d);
+        let out = std::fs::read_to_string(d.join(f)).unwrap();
+        assert!(crate::tdx::overlay_src(&out), "{out}");
+        assert!(out.contains("MA5:MA(C,5);"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

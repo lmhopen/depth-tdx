@@ -1,3 +1,4 @@
+{主图}
 {名称: 撑压线指标}
 MID:=(3*CLOSE+LOW+OPEN+HIGH)/6;
 牛线:(20*MID+19*REF(MID,1)+18*REF(MID,2)+17*REF(MID,3)+16

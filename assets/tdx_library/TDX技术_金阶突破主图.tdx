@@ -1,3 +1,4 @@
+{主图}
 {名称: 金阶突破主图}
 AB:=EMA(((2*C+H+L)/4-LLV(LOW,30))/(HHV(HIGH,30)-LLV(LOW,30))*100,8);
 BA:=EMA(AB,5);

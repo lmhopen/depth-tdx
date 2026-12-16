@@ -1,3 +1,4 @@
+{主图}
 {名称: 判势主图}
 HG_N:=120;
 HG_K:=BARSLAST(CURRBARSCOUNT=HG_N);

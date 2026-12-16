@@ -1,3 +1,4 @@
+{主图}
 {参数: ZHOUQI(0,1000,1); NN(0,1000,1)}
 {名称: MA总均线}
 TOTAL_BAR:BARSCOUNT(C)-ZHOUQI,NODRAW;{上市以来总K线数}

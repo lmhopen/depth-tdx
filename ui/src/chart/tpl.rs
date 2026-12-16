@@ -5,7 +5,7 @@ use super::*;
 
 /// One saved layout: the built-in panes and their switches, the custom indicators, the layout order
 /// and the main-chart indicator.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Template {
     pub name: String,
     pub panes: Vec<(Pane, bool)>,
@@ -60,24 +60,39 @@ fn bundled() -> &'static [Template] {
     PACK.get_or_init(|| serde_json::from_str(include_str!("../../../assets/templates.json")).unwrap_or_default())
 }
 
-/// Installs the bundled pack once per machine: a template the user later deletes or edits stays that
-/// way, the marker records it (the same rule as the bundled formula library).
+/// A fingerprint of the bundled pack: the marker holds it, so a release that changes the pack
+/// brings its templates to installs that already have the old ones.
+fn pack_hash() -> u64 {
+    include_str!("../../../assets/templates.json").bytes()
+        .fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+/// Installs the bundled pack on a fresh machine, and brings an existing install in line when a
+/// release ships a newer pack: same-name templates take the bundled layout, missing ones are added.
 pub(crate) fn install_bundled(ch: &mut Chart) {
     let Some(d) = depth::sys::data_dir() else { return };
     let marker = d.join(".templates");
-    if marker.exists() { return; }
-    let n = ch.adopt_bundled();
-    let _ = std::fs::write(&marker, n.to_string());
+    let hash = pack_hash().to_string();
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(hash.as_str()) { return; }
+    ch.sync_bundled();
+    // the pack's scripts must be there and its main-chart formulas must draw over the candles on an
+    // older install too
+    let ind = d.join("indicators");
+    crate::script::install_examples(&ind);
+    crate::script::mark_overlays(&ind);
+    let _ = std::fs::write(&marker, hash);
 }
 
 impl Chart {
-    /// Adds the bundled templates whose name is not taken yet, saved at the next tick.
-    pub(crate) fn adopt_bundled(&mut self) -> usize {
+    /// Replaces or adds the bundled templates, saved at the next tick.
+    pub(crate) fn sync_bundled(&mut self) -> usize {
         let mut n = 0;
         for tp in bundled() {
-            if self.templates.iter().any(|t| t.name == tp.name) { continue; }
-            self.templates.push(tp.clone());
-            n += 1;
+            match self.templates.iter_mut().find(|t| t.name == tp.name) {
+                Some(t) if t != tp => { *t = tp.clone(); n += 1; }
+                Some(_) => {}
+                None => { self.templates.push(tp.clone()); n += 1; }
+            }
         }
         if n > 0 { self.tpl_save_now = true; }
         n
@@ -332,19 +347,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_bundled_pack_parses_and_adds_only_names_not_taken() {
+    fn the_bundled_pack_installs_and_a_newer_pack_brings_old_installs_in_line() {
         let pack = bundled();
         assert!(pack.len() > 10, "assets/templates.json carries the pack");
         let mut c = Chart::default();
-        assert_eq!(c.adopt_bundled(), pack.len());
+        assert_eq!(c.sync_bundled(), pack.len());
         assert_eq!(c.templates[0].name, pack[0].name);
-        // the second run (or a machine that already has them) adds nothing
-        assert_eq!(c.adopt_bundled(), 0);
+        // the second run (or a machine already on this pack) changes nothing
+        assert_eq!(c.sync_bundled(), 0);
         assert_eq!(c.templates.len(), pack.len());
-        // a missing template among kept ones goes back in at the end
+        // a missing template comes back, and an edited one takes the bundled layout again
         c.templates.remove(3);
-        assert_eq!(c.adopt_bundled(), 1);
+        c.templates[0].main = Some("something else".into());
+        assert_eq!(c.sync_bundled(), 2);
+        assert_eq!(c.templates.len(), pack.len());
+        assert_eq!(c.templates[0].main, pack[0].main);
         assert_eq!(c.templates.last().unwrap().name, pack[3].name);
+    }
+
+    #[test]
+    fn the_pack_hash_follows_the_bundled_file() {
+        let h = pack_hash();
+        assert_ne!(h, 0);
+        assert_eq!(h, pack_hash(), "stable within a build");
     }
 
     #[test]

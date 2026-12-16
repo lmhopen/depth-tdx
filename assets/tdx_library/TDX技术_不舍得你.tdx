@@ -1,3 +1,4 @@
+{主图}
 {名称: 不舍得你}
 M20:MA(CLOSE,20);
 XA_1:=(HIGH+LOW+CLOSE)/3;
