@@ -511,6 +511,9 @@ fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Colo
         if !o.overlay { return; }
         while next < o.shapes.len() && o.shapes[next].order < upto { pane::draw_shape(painter, o, next, i0, i1, fr, &y, main_plot, bar_w); next += 1; }
     };
+    // a plot with a `tag` is named at its right end (POC 成交密集峰 56.01): the cheapest way to read a
+    // level line without chasing the legend
+    let mut tags: Vec<(String, f32, Color32)> = vec![];
     for (k, pl) in o.plots.iter().enumerate() {
         flush(pl.order);
         let col = pl.color.as_deref().and_then(pane::script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
@@ -546,14 +549,62 @@ fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Colo
             // no plot name: only the value, as a sub-pane's legend; the indicator's own name is the grey title
             legend3.push((pl.title.clone(), fmt_big(v), col));
         }
+        if let Some(t) = &pl.tag {
+            if o.overlay {
+                if let Some(v) = pl.vals.get(i0..=i1).unwrap_or_default().iter().rev().copied().find(|v| v.is_finite()) {
+                    tags.push((format!("{t} {}", fmt_big(v)), py(v), col));
+                }
+            }
+        }
     }
     // drawings belong to the price axis; a fitted sub-pane formula has no price coordinates
     flush(usize::MAX);
+    tags_at(painter, main_plot, tags);
+}
+
+/// The right-end names of tagged plots, nudged apart where two levels sit too close to read.
+fn tags_at(painter: &egui::Painter, plot: Rect, mut tags: Vec<(String, f32, Color32)>) {
+    tags.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut ys: Vec<f32> = tags.iter().map(|t| t.1).collect();
+    spread(&mut ys, plot.top() + 8.0, plot.bottom() - 8.0);
+    for ((s, _, col), yy) in tags.into_iter().zip(ys) {
+        let g = painter.layout_no_wrap(s, prop(11.0), col);
+        let r = Rect::from_min_size(pos2(plot.right() - g.size().x - 8.0, yy - g.size().y * 0.5), g.size() + vec2(8.0, 2.0));
+        painter.rect_filled(r, 2.0, bg().gamma_multiply(0.78));
+        painter.galley(r.min + vec2(3.0, 1.0), g, col);
+    }
+}
+
+/// Pushes label rows apart to at least 15 px, in place, keeping their order and the block on screen.
+fn spread(ys: &mut [f32], top: f32, bottom: f32) {
+    const GAP: f32 = 15.0;
+    let mut last = f32::NEG_INFINITY;
+    for y in ys.iter_mut() {
+        *y = y.max(last + GAP).max(top);
+        last = *y;
+    }
+    // the block past the bottom slides back up as a whole; only a block taller than the plot overlaps
+    let over = (last - bottom).max(0.0);
+    for y in ys.iter_mut() { *y = (*y - over).max(top); }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Right-end labels never overlap and never leave the plot.
+    #[test]
+    fn level_tags_stack_without_overlap() {
+        let mut ys = vec![302.0, 100.0, 305.0, 300.0];
+        ys.sort_by(f32::total_cmp);
+        spread(&mut ys, 20.0, 600.0);
+        assert!(ys.windows(2).all(|w| w[1] - w[0] >= 15.0), "{ys:?}");
+        assert!(ys.iter().all(|y| *y >= 20.0 && *y <= 600.0), "{ys:?}");
+        // a block running off the bottom slides back up inside the plot
+        let mut low = vec![590.0, 592.0, 595.0];
+        spread(&mut low, 20.0, 600.0);
+        assert!(low.iter().all(|y| *y >= 20.0 && *y <= 600.0), "{low:?}");
+    }
 
     #[test]
     fn bundled_params_fill_only_what_is_missing() {
@@ -572,7 +623,7 @@ mod tests {
     fn a_percentile_formula_lands_on_the_close_prices() {
         // closes 100..=200; the formula plots the percentile of each close plus the 0/100 guide lines
         let bars: Vec<Bar> = (0..=100).map(|i| Bar { c: 100.0 + i as f64, ..Default::default() }).collect();
-        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, nodraw: false, style: Default::default(), width: 1.0, vals: vec![v; 101], order: 0 };
+        let plot = |v: f64| crate::script::Plot { title: String::new(), color: None, hist: false, nodraw: false, style: Default::default(), width: 1.0, tag: None, vals: vec![v; 101], order: 0 };
         let pct = |c: f64| (c - 100.0) / 100.0 * 100.0;
         let o = crate::script::Out {
             name: "pct".into(),
@@ -595,7 +646,7 @@ mod tests {
             let w = &bars[i.saturating_sub(4)..=i];
             w.iter().map(|b| b.c).sum::<f64>() / w.len() as f64
         }).collect();
-        let plot = crate::script::Plot { title: "MA5".into(), color: None, hist: false, nodraw: false, style: Default::default(), width: 1.0, vals: ma, order: 0 };
+        let plot = crate::script::Plot { title: "MA5".into(), color: None, hist: false, nodraw: false, style: Default::default(), width: 1.0, tag: None, vals: ma, order: 0 };
         let o = crate::script::Out { name: "MA".into(), plots: vec![plot], shapes: vec![], overlay: true, err: None };
         assert_eq!(close_fit(&o, &bars), None);
     }

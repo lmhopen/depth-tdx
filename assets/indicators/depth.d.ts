@@ -38,6 +38,9 @@ interface PlotOptions {
   width?: number;
   /** true: no line, but the legend still names the value (like Tongdaxin's NODRAW) */
   nodraw?: boolean;
+  /** a name drawn at the line's right end together with its value, e.g. "成交密集峰 POC" shows
+   *  "成交密集峰 POC 56.01" over the price plot */
+  tag?: string;
 }
 
 interface Plot extends PlotOptions { values: Series; }

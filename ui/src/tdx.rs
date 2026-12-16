@@ -850,7 +850,7 @@ impl<'a> Ev<'a> {
                     // NODRAW keeps its values for the legend, the drawing code skips the line itself;
                     // Tongdaxin's SAR paints itself, so NODRAW written after it does not hide the dots
                     let nodraw = *nodraw && !matches!(&e.k, EK::Call(f, _) if f == "SAR");
-                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw, style: *style, width: *linethick as f32, vals: self.vec(v), order: at });
+                    plots.push(Plot { title: name.clone(), color: color.clone(), hist: *hist, nodraw, style: *style, width: *linethick as f32, tag: None, vals: self.vec(v), order: at });
                 }
                 Stmt::Draw(name, d) => {
                     if !name.is_empty() {

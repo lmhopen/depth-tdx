@@ -20,7 +20,7 @@ const SCAN_EVERY: Duration = Duration::from_secs(1);
 /// One line of a script: `nodraw` is a Tongdaxin `NODRAW` line — it draws nothing, but its name and
 /// value stay in the legend. `style` is the line style its formula asked for (`POINTDOT` and friends);
 /// `width` its `LINETHICKn` (1 = the thin default, 4 four times as heavy).
-pub struct Plot { pub title: String, pub color: Option<String>, pub hist: bool, pub nodraw: bool, pub style: LineStyle, pub width: f32, pub vals: Vec<f64>, pub order: usize }
+pub struct Plot { pub title: String, pub color: Option<String>, pub hist: bool, pub nodraw: bool, pub style: LineStyle, pub width: f32, pub tag: Option<String>, pub vals: Vec<f64>, pub order: usize }
 
 /// Tongdaxin line styles: plain, dashed (`DOTLINE`), a dot at each bar (`POINTDOT`), a small ring
 /// (`CIRCLEDOT`) or a small cross (`CROSSDOT`).
@@ -304,7 +304,9 @@ fn call<'js>(ctx: &Ctx<'js>, bars: &[Bar]) -> rquickjs::Result<Vec<Plot>> {
                 Some("cross") => LineStyle::CrossDot,
                 _ => LineStyle::default(),
             },
-            width: p.get::<_, Option<f64>>("width")?.unwrap_or(1.0).clamp(1.0, 4.0) as f32, vals, order: i })
+            width: p.get::<_, Option<f64>>("width")?.unwrap_or(1.0).clamp(1.0, 4.0) as f32,
+            // `tag`: the line is named at its right end on the price plot
+            tag: p.get::<_, Option<String>>("tag")?, vals, order: i })
     }).collect()
 }
 
@@ -512,11 +514,12 @@ mod tests {
     #[test]
     fn js_plots_can_overlay_and_style_lines() {
         let src = r#"export const meta = { name: "x", overlay: true };
-            export default () => [plot([1, 2], { style: "dash", width: 3, nodraw: true })];"#;
+            export default () => [plot([1, 2], { style: "dash", width: 3, nodraw: true, tag: "a b" })];"#;
         let o = eval(src, &bars(5));
         assert!(o.overlay && o.err.is_none(), "{:?}", o.err);
         let p = &o.plots[0];
         assert!(p.style == LineStyle::DotLine && (p.width - 3.0).abs() < 1e-6 && p.nodraw);
+        assert_eq!(p.tag.as_deref(), Some("a b"), "the right-end name comes through");
     }
 
     /// The converted volume profile: POC, VAH and VAL as flat lines over the chart, POC inside the value area.

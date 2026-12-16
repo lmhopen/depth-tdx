@@ -68,10 +68,10 @@ export default function (d: Data): Plot[] {
     return o;
   };
   const out: Plot[] = [];
-  if (SHOW_POC) out.push(plot(flat(pocPrice), { title: "POC", color: "#e6c200", width: 2 }));
+  if (SHOW_POC) out.push(plot(flat(pocPrice), { title: "POC", tag: "成交密集峰 POC", color: "#e6c200", width: 2 }));
   if (SHOW_VA) {
-    out.push(plot(flat(vah), { title: "VAH", color: "#e2524d", style: "dash" }));
-    out.push(plot(flat(val), { title: "VAL", color: "#3bb273", style: "dash" }));
+    out.push(plot(flat(vah), { title: "VAH", tag: "价值区上沿 VAH", color: "#e2524d", style: "dash" }));
+    out.push(plot(flat(val), { title: "VAL", tag: "价值区下沿 VAL", color: "#3bb273", style: "dash" }));
   }
   if (SHOW_HVN) {
     const avg = total / BINS;
@@ -79,7 +79,7 @@ export default function (d: Data): Plot[] {
     for (let b = 1; b < BINS - 1 && k < MAX_HVN; b++) {
       if (bins[b] > avg * HVN_MULT && bins[b] > bins[b - 1] && bins[b] > bins[b + 1]) {
         k++;
-        out.push(plot(flat(lo + (b + 0.5) * step), { title: `HVN ${k}`, color: "#f0a030", style: "dot" }));
+        out.push(plot(flat(lo + (b + 0.5) * step), { title: `HVN ${k}`, tag: `高成交量节点 HVN${k}`, color: "#f0a030", style: "dot" }));
       }
     }
   }
