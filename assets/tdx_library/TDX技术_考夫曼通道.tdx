@@ -1,3 +1,4 @@
+{主图}
 {名称: 考夫曼通道}
 DIR1:=ABS(CLOSE-REF(CLOSE,10));
 VIR1:=SUM(ABS(CLOSE-REF(CLOSE,1)),10);

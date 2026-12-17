@@ -1,3 +1,4 @@
+{主图}
 {名称: K线形态特征}
 MA5:MA(CLOSE,5);
 MA10:MA(CLOSE,10);
@@ -14,8 +15,7 @@ N1:=9;
 N2:=12;
 N3:=26;
 N4:=1;
-DRAWTEXT_FIX(1,0.02,0,0,'☆理想论坛马泰效应☆'),COLORRED;
-DRAWTEXT_FIX(1,0.02,5,0,'☆马泰效应试验室☆'),COLORRED;
+
 TT:=240/FROMOPEN;
 比:=TT;
 J12:=(HIGH - ((HIGH - LOW) / 3));

@@ -2950,6 +2950,20 @@ B:A*2;", 6);
         assert!(ok * 10 >= n * 9, "{ok}/{n} bundled formulas run");
     }
 
+    /// The personal formulas synced into the bundle all parse and run; a broken file would show
+    /// as an empty pane on every install after the release.
+    #[test]
+    fn the_personal_formulas_in_the_library_parse_and_run() {
+        let b = bars(50);
+        for name in ["ATR.tdx", "GMMA.tdx", "MA总均线.tdx", "TBP-STD.tdx", "TDXWAVE.tdx", "mike.tdx",
+                     "三色K线黄金分.tdx", "价格百分位.tdx", "振幅.tdx", "操盘BS点.tdx", "滚动四季收益.tdx", "滚动四季阈值.tdx"] {
+            let (_, src) = crate::tdx_library::LIBRARY.iter().find(|(f, _)| *f == name).unwrap_or_else(|| panic!("{name} is in the library"));
+            let t = Tdx::parse(src, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let o = t.run(&b);
+            assert!(o.err.is_none(), "{name}: {:?}", o.err);
+        }
+    }
+
     #[test]
     fn drawgbk_paints_a_background_instead_of_nothing() {
         let o = run("DRAWGBK(O>0,RGB(33,47,58),RGB(33,47,58),0,0,0);", 6);

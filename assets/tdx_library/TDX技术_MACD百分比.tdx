@@ -1,4 +1,4 @@
-{参数: N(1,1000,1)}
+{参数: N(0,1000,0)}
 {名称: MACD百分比}
 100,COLORWHITE;
 80,COLORMAGENTA;

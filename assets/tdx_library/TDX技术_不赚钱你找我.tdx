@@ -1,3 +1,4 @@
+{主图}
 {参数: NVAR1(1,1000,1)}
 {名称: 不赚钱你找我}
 N:=IF(BARSCOUNT(C)>=10,10,BARSCOUNT(C));

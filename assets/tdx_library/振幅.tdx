@@ -1,0 +1,7 @@
+{名称: 振幅}
+{ 红绿柱区分涨跌振幅 }
+振幅值:=(HIGH-LOW)/REF(CLOSE,1)*100;
+振幅:振幅值, NODRAW;
+STICKLINE(CLOSE>=OPEN, 0, 振幅值, 2.5, 0), COLORRED;
+STICKLINE(CLOSE<OPEN, 0, 振幅值, 2.5, 0), COLORCYAN;
+均振幅:MA(振幅值, 10), COLORYELLOW;

@@ -1,3 +1,4 @@
+{主图}
 {名称: MACD主图1}
 一年内最低价:LLV(L,250);
 A1:(EMA(CLOSE,12)-EMA(CLOSE,26))/EMA(CLOSE,26)+EMA(C,8);

@@ -1,5 +1,83 @@
 [
   {
+    "name": "超级通道",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_MACD做空建仓"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.rsi",
+      "script:TDX技术_MACD做空建仓"
+    ],
+    "main": "超级通道",
+    "main_on": true
+  },
+  {
     "name": "道西风线性MACD",
     "panes": [
       [
@@ -74,6 +152,84 @@
       "chart.macd",
       "chart.macd",
       "script:TDX技术_线性加宽MACD"
+    ],
+    "main": "道西风主图",
+    "main_on": true
+  },
+  {
+    "name": "CVD",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        true
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_OI对比价格"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.rsi",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "script:TDX技术_OI对比价格"
     ],
     "main": "道西风主图",
     "main_on": true
@@ -154,84 +310,6 @@
       "script:TDX技术_线性加宽MACD"
     ],
     "main": "MA",
-    "main_on": true
-  },
-  {
-    "name": "CVD",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        true
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_OI对比价格"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.rsi",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "script:TDX技术_OI对比价格"
-    ],
-    "main": "道西风主图",
     "main_on": true
   },
   {
@@ -4614,84 +4692,6 @@
       "script:TDX技术_KMJ波动低点"
     ],
     "main": "一目均衡图",
-    "main_on": true
-  },
-  {
-    "name": "超级通道",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_MACD做空建仓"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.rsi",
-      "script:TDX技术_MACD做空建仓"
-    ],
-    "main": "超级通道",
     "main_on": true
   },
   {
