@@ -1,4 +1,4 @@
-{参数: N(1,1000,1)}
+{参数: N(1,1000,14)}
 {名称: ADX}
 DM加 := IF(HIGH - REF(HIGH, 1) > REF(LOW, 1) - LOW, MAX(HIGH - REF(HIGH, 1), 0), 0);  
 DM减 := IF(REF(LOW, 1) - LOW > HIGH - REF(HIGH, 1), MAX(REF(LOW, 1) - LOW, 0), 0);  

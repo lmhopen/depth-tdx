@@ -42,24 +42,6 @@ pub fn preview_first() {
     UI.with_borrow_mut(|s| { s.sel = items().first().map(|i| i.key.clone()); s.preview = true; });
 }
 
-/// The built-in sub-pane indicators (the main-chart ones come from `crate::builtin`).
-const SYSTEM: &[(&str, &str)] = &[
-    ("Sub-chart indicators", "VOL"),
-    ("Sub-chart indicators", "CVD"),
-    ("Sub-chart indicators", "OI"),
-    ("Sub-chart indicators", "Long / short"),
-    ("Sub-chart indicators", "Funding"),
-    ("Sub-chart indicators", "Basis"),
-    ("Sub-chart indicators", "Premium"),
-    ("Sub-chart indicators", "OFI"),
-    ("Sub-chart indicators", "Book flow"),
-    ("Sub-chart indicators", "RSI"),
-    ("Sub-chart indicators", "MACD"),
-    ("Sub-chart indicators", "Delta"),
-    ("Sub-chart indicators", "IV"),
-    ("Sub-chart indicators", "Skew"),
-];
-
 const CATS: [&str; 4] = ["Main chart indicators", "Sub-chart indicators", "User indicators", "Tongdaxin indicators"];
 
 fn items() -> Vec<Item> {
@@ -68,8 +50,9 @@ fn items() -> Vec<Item> {
         key: b.key(), name: b.name.to_string(), cat: "Main chart indicators", file: None, source: b.source,
         note: if b.source.is_some() { l("Built-in indicator") } else { crate::builtin::no_formula() }.to_string(),
     }).collect();
-    v.extend(SYSTEM.iter().map(|(cat, name)| Item {
-        key: format!("sys:{name}"), name: (*name).to_string(), cat, file: None, source: None, note: l("Built-in indicator").to_string(),
+    v.extend(crate::builtin::SUB.iter().map(|b| Item {
+        key: format!("sys:{}", b.name), name: b.name.to_string(), cat: "Sub-chart indicators", file: None, source: b.source,
+        note: if b.source.is_some() { l("Built-in indicator") } else { crate::builtin::no_formula() }.to_string(),
     }));
     let tdx: Vec<_> = crate::script::tdx_list();
     let tdx_stems: std::collections::HashSet<String> = tdx.iter().map(|(stem, ..)| stem.clone()).collect();
@@ -112,7 +95,7 @@ fn tdx_stem(key: &str) -> &str {
 fn edit_item(it: &Item) -> Result<(), String> {
     if let Some(src) = it.source {
         let dir = crate::script::dir().ok_or_else(|| l("No indicators folder").to_string())?;
-        edit_builtin_copy(it, src, &dir).map(|_| ())
+        edit_builtin_copy(&it.name, src, &dir).map(|_| ())
     } else if it.key.starts_with("tdx:") {
         crate::formula_edit::open(&it.name, tdx_stem(&it.key), it.file.as_deref());
         Ok(())
@@ -131,14 +114,14 @@ fn edit_item(it: &Item) -> Result<(), String> {
 
 /// A built-in's editable copy in `dir`: written once (a copy already there keeps the user's edits), then
 /// opened in the formula editor. Returns the file.
-fn edit_builtin_copy(it: &Item, src: &str, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    let stem = crate::builtin::find(&it.key).map_or_else(|| it.name.clone(), |b| b.stem());
+pub(crate) fn edit_builtin_copy(name: &str, src: &str, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let stem = name.replace(['/', ' '], "_");
     let p = dir.join(format!("{stem}.tdx"));
     if !p.exists() {
         std::fs::write(&p, src).map_err(|e| format!("{}: {e}", p.display()))?;
         crate::script::refresh();
     }
-    crate::formula_edit::open(&it.name, &stem, Some(&p));
+    crate::formula_edit::open(name, &stem, Some(&p));
     Ok(p)
 }
 
@@ -317,7 +300,7 @@ pub fn show(ctx: &egui::Context) {
                 // a built-in writes an editable copy: the chart shows it, so the edit is what is drawn
                 Some(Ok(())) => match sel_item.as_ref().and_then(|i| i.source.map(|_| i)) {
                     Some(i) => {
-                        let stem = crate::builtin::find(&i.key).map_or_else(|| i.name.clone(), |b| b.stem());
+                        let stem = i.name.replace(['/', ' '], "_");
                         show = Some(stem.clone());
                         format!("{} {stem}.tdx", l("Editable copy"))
                     }
@@ -344,7 +327,7 @@ pub fn show(ctx: &egui::Context) {
                 if it.source.is_some() {
                     // a built-in opens its editable copy, the same as Modify
                     match edit_item(it) {
-                        Ok(()) => { let stem = crate::builtin::find(&it.key).map_or_else(|| it.name.clone(), |b| b.stem()); show = Some(stem.clone()); s.msg = format!("{} {stem}.tdx", l("Editable copy")); }
+                        Ok(()) => { let stem = it.name.replace(['/', ' '], "_"); show = Some(stem.clone()); s.msg = format!("{} {stem}.tdx", l("Editable copy")); }
                         Err(e) => s.msg = e,
                     }
                 } else if k.starts_with("js:") && it.file.is_some() {
@@ -391,20 +374,39 @@ mod tests {
     }
 
     #[test]
+    fn modify_on_a_sub_builtin_writes_its_editable_copy() {
+        let d = std::env::temp_dir().join(format!("depth-subbuiltin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let b = crate::builtin::SUB.iter().find(|b| b.name == "MACD").unwrap();
+        let it = Item { key: format!("sys:{}", b.name), name: b.name.into(), cat: "Sub-chart indicators", file: None, source: b.source, note: String::new() };
+        let p = edit_builtin_copy(&it.name, it.source.unwrap(), &d).unwrap();
+        assert_eq!(p.file_name().and_then(|n| n.to_str()), Some("MACD.tdx"));
+        let src = std::fs::read_to_string(&p).unwrap();
+        assert!(src.contains("DIF:EMA(CLOSE,N1)-EMA(CLOSE,N2)"), "{src}");
+        assert!(crate::tdx::Tdx::parse(&src, "MACD").is_ok());
+        // a second Modify keeps the user's edits instead of overwriting them
+        std::fs::write(&p, "{名称: MACD}\nX:1;").unwrap();
+        edit_builtin_copy(&it.name, it.source.unwrap(), &d).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{名称: MACD}\nX:1;");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn modify_on_a_builtin_writes_its_editable_copy_once() {
         let d = std::env::temp_dir().join(format!("depth-builtin-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let b = crate::builtin::find("MA").unwrap();
         let it = Item { key: b.key(), name: b.name.into(), cat: "Main chart indicators", file: None, source: b.source, note: String::new() };
-        let p = edit_builtin_copy(&it, it.source.unwrap(), &d).unwrap();
+        let p = edit_builtin_copy(&it.name, it.source.unwrap(), &d).unwrap();
         assert_eq!(p.file_name().and_then(|n| n.to_str()), Some("MA.tdx"));
         let src = std::fs::read_to_string(&p).unwrap();
         assert!(src.contains("MA(CLOSE,N1)"), "{src}");
         assert!(crate::tdx::Tdx::parse(&src, "MA").is_ok());
         // a second Modify keeps the user's edits instead of overwriting them
         std::fs::write(&p, "{名称: MA}\n{主图}\nX:1;").unwrap();
-        edit_builtin_copy(&it, it.source.unwrap(), &d).unwrap();
+        edit_builtin_copy(&it.name, it.source.unwrap(), &d).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "{名称: MA}\n{主图}\nX:1;");
         let _ = std::fs::remove_dir_all(&d);
     }

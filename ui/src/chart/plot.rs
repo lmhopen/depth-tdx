@@ -158,7 +158,7 @@ impl Chart {
             };
             for (k, pl) in o.plots.iter().enumerate() {
                 flush(pl.order);
-                let col = pl.color.as_deref().and_then(pane::script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
+                let col = pl.color.as_deref().and_then(pane::script_color).unwrap_or_else(|| pane::default_line_color(k));
                 // NODRAW: no line, but its legend entry below still shows
                 if !pl.nodraw {
                     let clip = painter.with_clip_rect(main_plot);

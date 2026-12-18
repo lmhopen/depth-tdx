@@ -21,16 +21,16 @@ STICKLINE(CURRBARSCOUNT=1 AND 主卖%>0,主卖%,0,0.3,0),COLORBLUE;
 {DRAWICON(CURRBARSCOUNT=1 AND 5>0,2.6,97);}
 
  
-DRAWTEXT(CURRBARSCOUNT=1,主买%+5,'                              ____*主买'),COLORRED;
-DRAWTEXT(CURRBARSCOUNT=1,主卖%+5,'                              ____*主卖'),COLORGREEN;
-DRAWTEXT(CURRBARSCOUNT=1,105,'                              *总量'),COLORLIMAGENTA;
-DRAWTEXT(CURRBARSCOUNT=1,22,'                              ----20'),COLORFFFFFF;
-DRAWTEXT(CURRBARSCOUNT=1,32,'                              ----30'),COLORFFFFFF;
-DRAWTEXT(CURRBARSCOUNT=1,42,'                              ----40'),COLORFFFFFF;
-DRAWTEXT(CURRBARSCOUNT=1,52,'                              ----50'),COLORFFFFFF;
-DRAWTEXT(CURRBARSCOUNT=1,62,'                              ----60'),COLORFFFFFF;
-DRAWTEXT(CURRBARSCOUNT=1,72,'                              ----70'),COLORFFFFFF;
-DRAWTEXT(CURRBARSCOUNT=1,82,'                              ----80'),COLORFFFFFF;
+DRAWTEXT(CURRBARSCOUNT=1,主买%+5,'                          *主买'),COLORRED;
+DRAWTEXT(CURRBARSCOUNT=1,主卖%+5,'                          *主卖'),COLORGREEN;
+DRAWTEXT(CURRBARSCOUNT=1,105,'                              		*总量'),COLORLIMAGENTA;
+DRAWTEXT(CURRBARSCOUNT=1,22,'                              		  --20'),COLORFFFFFF;
+DRAWTEXT(CURRBARSCOUNT=1,32,'                              		  --30'),COLORFFFFFF;
+DRAWTEXT(CURRBARSCOUNT=1,42,'                              		  --40'),COLORFFFFFF;
+DRAWTEXT(CURRBARSCOUNT=1,52,'                              		  --50'),COLORFFFFFF;
+DRAWTEXT(CURRBARSCOUNT=1,62,'                              		  --60'),COLORFFFFFF;
+DRAWTEXT(CURRBARSCOUNT=1,72,'                              		  --70'),COLORFFFFFF;
+DRAWTEXT(CURRBARSCOUNT=1,82,'                              		  --80'),COLORFFFFFF;
 
 多线:=27;
 空线:=55;

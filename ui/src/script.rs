@@ -439,6 +439,8 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("book_pressure.ts", include_str!("../../assets/indicators/book_pressure.ts")),
     ("vp_poc.ts", include_str!("../../assets/indicators/vp_poc.ts")),
     ("obv_st.ts", include_str!("../../assets/indicators/obv_st.ts")),
+    ("delta_and_cvd.ts", include_str!("../../assets/indicators/delta_and_cvd.ts")),
+    ("cvd_chart.ts", include_str!("../../assets/indicators/cvd_chart.ts")),
     ("tdx_macd.tdx", include_str!("../../assets/indicators/tdx_macd.tdx")),
     ("tdx_boll.tdx", include_str!("../../assets/indicators/tdx_boll.tdx")),
     ("tdx_buy_sell.tdx", include_str!("../../assets/indicators/tdx_buy_sell.tdx")),
@@ -482,7 +484,7 @@ mod tests {
     fn bars(n: usize) -> Vec<Bar> {
         (0..n).map(|i| {
             let x = i as f64;
-            Bar { t: i as i64 * 60_000, o: 100.0 + x, h: 101.0 + x, l: 99.0 + x, c: 100.0 + x, vol: 2.0, oi: Some(1_000.0 + (x * 0.7).sin() * 50.0), funding_h: (i > 250).then(|| 1e-5 * (x * 0.3).cos()), funding_settled: Some(1e-5 * ((i / 8) as f64).sin()),
+            Bar { t: i as i64 * 60_000, o: 100.0 + x, h: 101.0 + x, l: 99.0 + x, c: 100.0 + x, vol: 2.0, buy: 1.4, sell: 0.6, oi: Some(1_000.0 + (x * 0.7).sin() * 50.0), funding_h: (i > 250).then(|| 1e-5 * (x * 0.3).cos()), funding_settled: Some(1e-5 * ((i / 8) as f64).sin()),
                   liq_long: (i % 3) as f64, liq_short: (i % 5) as f64,
                   flow: depth::agg::Flow { ofi: if i % 2 == 0 { 1.0 } else { -3.0 }, add_bid: 5.0 + x % 4.0, rm_bid: 3.0, add_ask: 4.0, rm_ask: 2.0 + x % 3.0 },
                   ..Default::default() }
@@ -605,6 +607,100 @@ mod tests {
         for p in &o.plots { assert_eq!(p.vals.len(), 300); assert!(p.vals.iter().all(|v| v.is_finite())); }
         let (poc, vah, val) = (o.plots[0].vals[0], o.plots[1].vals[0], o.plots[2].vals[0]);
         assert!(vah >= poc && poc >= val && vah > val, "{poc} {vah} {val}");
+    }
+
+    /// The converted Delta and CVD: delta = buy - sell as bars, a CVD window mapped into ±span, the
+    /// anchored CVD shown NODRAW.
+    #[test]
+    fn delta_and_cvd_ports_the_pine_indicator() {
+        let src = EXAMPLES.iter().find(|(f, _)| *f == "delta_and_cvd.ts").expect("the example is bundled").1;
+        let o = eval(src, &bars(300));
+        assert_eq!(o.err, None);
+        assert_eq!(o.name, "Delta and CVD");
+        assert!(!o.overlay);
+        assert_eq!(o.plots.len(), 3);
+        assert!(o.plots[0].hist && o.plots[0].title == "Delta");
+        // bars() trades 1.4 bought / 0.6 sold: delta = 0.8 on every bar
+        assert!(o.plots[0].vals.iter().all(|v| (v - 0.8).abs() < 1e-9));
+        // LOOK = 120: the last 120 bars hold CVD 0.8 .. 96; its lowest and highest map to ∓span (0.96 · 0.8)
+        let span = 0.8 * 0.96;
+        let line = &o.plots[1].vals;
+        assert!(line[..180].iter().all(|v| v.is_nan()), "the CVD line starts at the window");
+        assert!(line[180..].iter().all(|v| v.is_finite() && v.abs() <= span + 1e-9), "the CVD line stays inside the delta scale");
+        assert!((line[180] + span).abs() < 1e-6 && (line[299] - span).abs() < 1e-6, "{} {}", line[180], line[299]);
+        assert!(o.plots[2].nodraw && o.plots[2].title == "CVD");
+        assert!(o.plots[2].vals[..180].iter().all(|v| v.is_nan()));
+        assert!((o.plots[2].vals[180] - 0.8).abs() < 1e-9 && (o.plots[2].vals[299] - 96.0).abs() < 1e-6);
+    }
+
+    /// The Session anchor restarts the running CVD at each UTC day, like the Pine's timeframe("D", ...).
+    #[test]
+    fn the_session_anchor_restarts_cvd_each_utc_day() {
+        let src = EXAMPLES.iter().find(|(f, _)| *f == "delta_and_cvd.ts").expect("the example is bundled").1
+            .replace("const ANCHOR = \"Visible range\";", "const ANCHOR = \"Session\";");
+        let mut b = bars(8);
+        for (i, x) in b.iter_mut().enumerate() { x.t = i as i64 * 21_600_000; } // 6 h bars: the day rolls after bar 3
+        let o = eval(&src, &b);
+        assert_eq!(o.err, None);
+        let cvd = &o.plots[2].vals;
+        assert!((cvd[3] - 3.2).abs() < 1e-9 && (cvd[4] - 0.8).abs() < 1e-9, "{:?}", &cvd[..5]);
+    }
+
+    /// The converted CVD (Chart): overlay=true, the anchored CVD mapped into the bottom 60% of the
+    /// last 120 bars' price range, resetting every stepped higher timeframe (1h for 1m bars).
+    #[test]
+    fn cvd_chart_ports_the_overlay_and_resets_by_stepped_timeframe() {
+        let src = EXAMPLES.iter().find(|(f, _)| *f == "cvd_chart.ts").expect("the example is bundled").1;
+        let o = eval(src, &bars(300));
+        assert_eq!(o.err, None);
+        assert_eq!(o.name, "CVD - Cumulative Volume Delta (Chart)");
+        assert!(o.overlay);
+        assert_eq!(o.plots.len(), 2);
+        assert_eq!(o.plots[0].title, "CVD线");
+        assert!(o.plots[1].nodraw && o.plots[1].title == "CVD");
+        // bars() trades 0.8 net per minute: 1m -> stepped 60m, resets at bars 60, 120, 180, 240
+        let raw = &o.plots[1].vals;
+        assert!((raw[59] - 48.0).abs() < 1e-9 && (raw[60] - 0.8).abs() < 1e-9 && (raw[299] - 48.0).abs() < 1e-9);
+        // LOOK = 120: the line starts at bar 180; window low 279 .. high 400, zone 60% = 72.6
+        let line = &o.plots[0].vals;
+        assert!(line[..180].iter().all(|v| v.is_nan()));
+        let py = |v: f64| 279.0 + v / 48.0 * 72.6;
+        assert!(line[180..].iter().all(|v| v.is_finite() && *v >= 279.0 && *v <= 351.6 + 1e-9));
+        assert!((line[239] - 351.6).abs() < 1e-6, "{}", line[239]);
+        assert!((line[240] - py(0.8)).abs() < 1e-6, "{} {}", line[240], py(0.8));
+        assert!((line[180] - py(0.8)).abs() < 1e-6);
+    }
+
+    /// Delta percent, the session reset (UTC day) and the fixed-time reset behave like the Pine.
+    #[test]
+    fn cvd_chart_percent_session_and_fixed_time_resets() {
+        let base = EXAMPLES.iter().find(|(f, _)| *f == "cvd_chart.ts").expect("the example is bundled").1;
+        // 1500 one-minute bars: UTC day rolls at bar 1440; delta 0.8 / volume 2.0 = 40% per bar
+        let pct = base
+            .replace("const RESET = \"Stepped higher timeframe\";", "const RESET = \"Beginning of session\";")
+            .replace("const CALC = \"Volume delta\";", "const CALC = \"Volume delta percent\";");
+        let o = eval(&pct, &bars(1500));
+        assert_eq!(o.err, None);
+        let raw = &o.plots[1].vals;
+        assert!((raw[1439] - 576.0).abs() < 1e-6 && (raw[1440] - 0.4).abs() < 1e-6 && (raw[1499] - 24.0).abs() < 1e-6,
+            "{} {} {}", raw[1439], raw[1440], raw[1499]);
+        let line = &o.plots[0].vals;
+        assert!(line[..1380].iter().all(|v| v.is_nan()));
+        assert!((line[1439] - (1479.0 + 72.6)).abs() < 1e-6, "{}", line[1439]);
+        // fixed time 09:30 UTC on 1m bars: bar 570 opens at 09:30 (reset), bar 571 is the next minute
+        let fixed = base.replace("const RESET = \"Stepped higher timeframe\";", "const RESET = \"Fixed time\";");
+        let o = eval(&fixed, &bars(1500));
+        assert_eq!(o.err, None);
+        let raw = &o.plots[1].vals;
+        assert!((raw[569] - 456.0).abs() < 1e-6 && (raw[570] - 0.8).abs() < 1e-9 && (raw[571] - 1.6).abs() < 1e-9,
+            "{} {} {}", raw[569], raw[570], raw[571]);
+        // first visible bar: one reset at bar n - LOOK = 1380
+        let first = base.replace("const RESET = \"Stepped higher timeframe\";", "const RESET = \"First visible bar\";");
+        let o = eval(&first, &bars(1500));
+        assert_eq!(o.err, None);
+        let raw = &o.plots[1].vals;
+        assert!((raw[1379] - 1104.0).abs() < 1e-6 && (raw[1380] - 0.8).abs() < 1e-9 && (raw[1381] - 1.6).abs() < 1e-9,
+            "{} {} {}", raw[1379], raw[1380], raw[1381]);
     }
 
     /// The converted OBV strength: OBV adds the bar's volume on up bars, and ST = OBV / MA(OBV) * 100.

@@ -314,6 +314,9 @@ pub struct Chart {
     #[serde(skip)] tpl_win: bool,
     #[serde(skip)] tpl_rename: Option<usize>,
     #[serde(skip)] tpl_sel: Option<usize>,
+    /// the template last applied or saved: two templates can hold the same layout, so the lit name
+    /// and PageDown / PageUp remember which one is meant instead of the first layout match
+    #[serde(skip)] tpl_cur: Option<usize>,
     #[serde(skip)] tpl_name: String,
     /// a list move (置顶) that must reach settings.json on this frame, not at the next one-second tick
     #[serde(skip)] tpl_save_now: bool,
@@ -331,7 +334,7 @@ impl Default for Chart {
     fn default() -> Self {
         Chart {
             tf: 1, src: None, heat: true, liqmap: false, liq: LiqCache::default(), view: charting::Chart::default(), reset_req: false, auto_req: false, bar_w: 7.0, cache: HeatCache::default(), walls_at: Default::default(),
-            drawings: Default::default(), tool: None, pending: vec![], pending_zone: None, hot: None, drag: None, committed: None, undo: vec![], redo: vec![], menu: None, replay: None, alert_px: Default::default(), fired: vec![], toast: None, multi: false, sym: String::new(), pick: false, pick_rect: Rect::NOTHING, line_hot: None, line_drag: None, pending_move: None, actions: vec![], confirm: true, trading: false, equity: None, amends: false, skin: false, risk_pct: 1.0, layout: "1".into(), layout_req: None, scripts: vec![], script_out: vec![], main_ind: None, main_ind_on: true, overlay_tmp: vec![], ind_params: Default::default(), main_out: None, overlay_out: vec![], ind_pick: None, ind_search: String::new(), ind_win: None, pane_menu: None, pane_list: vec![], pane_order: vec![], pane_count_req: None, panic_line: vec![], panic_key: (0, 0), fng_hist: vec![], templates: vec![], tpl_win: false, tpl_rename: None, tpl_sel: None, tpl_name: String::new(), tpl_save_now: false, ind: Ind::default(), hide: false, alert_sound: "depth:chime".into(), ma: false, mas: default_mas(), magnet: true, sr: true, walls: true, mark: true, breakouts: true, vwap: true, bb: false, fp: false, fp_style: 0, whales: false, fills_on: true, algos: true, whale_usd: 100_000.0, cone: false, poly: false, odds: vec![], mark_ex: None, style: 2, lines: vec![], wants_options: false, fills: vec![], base_unit: String::new(), idx: false, scale: Scale::Linear,
+            drawings: Default::default(), tool: None, pending: vec![], pending_zone: None, hot: None, drag: None, committed: None, undo: vec![], redo: vec![], menu: None, replay: None, alert_px: Default::default(), fired: vec![], toast: None, multi: false, sym: String::new(), pick: false, pick_rect: Rect::NOTHING, line_hot: None, line_drag: None, pending_move: None, actions: vec![], confirm: true, trading: false, equity: None, amends: false, skin: false, risk_pct: 1.0, layout: "1".into(), layout_req: None, scripts: vec![], script_out: vec![], main_ind: None, main_ind_on: true, overlay_tmp: vec![], ind_params: Default::default(), main_out: None, overlay_out: vec![], ind_pick: None, ind_search: String::new(), ind_win: None, pane_menu: None, pane_list: vec![], pane_order: vec![], pane_count_req: None, panic_line: vec![], panic_key: (0, 0), fng_hist: vec![], templates: vec![], tpl_win: false, tpl_rename: None, tpl_sel: None, tpl_cur: None, tpl_name: String::new(), tpl_save_now: false, ind: Ind::default(), hide: false, alert_sound: "depth:chime".into(), ma: false, mas: default_mas(), magnet: true, sr: true, walls: true, mark: true, breakouts: true, vwap: true, bb: false, fp: false, fp_style: 0, whales: false, fills_on: true, algos: true, whale_usd: 100_000.0, cone: false, poly: false, odds: vec![], mark_ex: None, style: 2, lines: vec![], wants_options: false, fills: vec![], base_unit: String::new(), idx: false, scale: Scale::Linear,
             panes: vec![(Pane::Vol, true), (Pane::Cvd, true), (Pane::Oi, true), (Pane::Funding, false), (Pane::Basis, false), (Pane::Ls, false), (Pane::Premium, false), (Pane::Ofi, false), (Pane::BookFlow, false), (Pane::Rsi, false), (Pane::Macd, false), (Pane::Delta, false), (Pane::Iv, false), (Pane::Skew, false), (Pane::Fear, false)],
             notes: Default::default(), note_edit: None,
             pane_h: vec![], pane_tops: vec![], pane_drag: None, pane_zoom: vec![], pane_shift: vec![], pane_zoom_drag: None, pane_pan: None, pane_rects: vec![], line_hits: vec![], line_lock: None,
@@ -545,8 +548,9 @@ impl charting::Overlay for Ov<'_> {
     fn claims_drag(&mut self, pos: Pos2, on_axis: bool) -> bool {
         let ch = &mut *self.ch;
         ch.pane_pan = None;
-        // a divider between the plot and the panes (or between two panes) resizes them instead of panning
-        if !on_axis && let Some(i) = ch.pane_tops.iter().position(|t| (pos.y - *t).abs() <= 4.0) {
+        // a divider between the plot and the panes (or between two panes) resizes them instead of panning;
+        // only in the plot area: in the numbers column right of it the drag scales that pane's range
+        if !on_axis && let Some(i) = ch.pane_tops.iter().enumerate().position(|(k, t)| (pos.y - *t).abs() <= 4.0 && ch.pane_rects.get(k).is_some_and(|r| pos.x <= r.right())) {
             ch.line_drag = None;
             ch.drag = None;
             let h = (0..ch.pane_tops.len()).map(|k| ch.pane_h.get(k).copied().unwrap_or(SUB_H)).collect();
@@ -661,12 +665,28 @@ impl Chart {
     }
 
     /// 公式管理器: shows a built-in's editable copy, and turns the built-in itself off so the same lines
-    /// are not drawn twice.
+    /// are not drawn twice (and the copy takes the pane's place on a sub-chart).
     pub fn show_copy(&mut self, stem: &str) {
         if let Some(b) = crate::builtin::MAIN.iter().find(|b| b.stem().eq_ignore_ascii_case(stem)) {
             self.set_overlay(b.switch, false);
         }
         self.show_script(stem);
+        let Some(sub) = crate::builtin::find_sub(stem) else { return };
+        // a copy edited to draw on the main chart is no longer a sub-pane
+        if !self.scripts.iter().any(|s| s == stem) { return; }
+        let from = self.panes.iter_mut().find(|(p, _)| p.key() == sub.pane_key).map(|(p, on)| {
+            *on = false;
+            p.key().to_string()
+        });
+        let to = format!("script:{stem}");
+        if !self.pane_order.iter().any(|k| *k == to) {
+            let at = from.as_deref().and_then(|from| self.pane_order.iter().position(|k| *k == from));
+            match at {
+                Some(i) => self.pane_order[i] = to,
+                None if from.is_some() && !self.pane_order.is_empty() => self.pane_order.push(to),
+                None => {}
+            }
+        }
     }
 
     /// 主图指标: whether a built-in overlay is on (the picker's check state).
@@ -740,25 +760,20 @@ impl Chart {
         let inset = if overlays && self.ma && self.mas.iter().any(|m| m.on) { 70.0 } else if overlays { 52.0 } else { 48.0 };
         // the price plot keeps at least 120 points: panes that do not fit stay off (a small layout cell)
         panes.truncate(((ui.available_height() - TIME_H - inset - 120.0) / SUB_H).max(0.0) as usize);
-        // dragging a pane's top divider resizes it: the price plot above the first, the pane above any other
+        // dragging a pane's top divider resizes only the pane under it: the divider follows the
+        // pointer, the price plot absorbs the height difference, every other pane keeps its height
         if let Some((i, y0, h0)) = &self.pane_drag {
             let n = panes.len();
             if *i < n {
                 if let Some(p) = ui.input(|inp| inp.pointer.interact_pos()) {
                     let dy = p.y - *y0;
-                    let h0: Vec<f32> = (0..n).map(|k| h0.get(k).copied().unwrap_or(SUB_H)).collect();
-                    let mut h = h0.clone();
-                    if *i == 0 {
-                        // the price plot takes the difference, so the panes must leave it at least 120 points
-                        let rest: f32 = h[1..].iter().sum();
-                        let max = (ui.available_height() - TIME_H - inset - 120.0 - rest).max(MIN_PANE);
-                        h[0] = (h0[0] - dy).clamp(MIN_PANE, max);
-                    } else {
-                        // between two panes: one grows as the other shrinks, the total (and the plot) stays
-                        let dy = dy.clamp(MIN_PANE - h0[*i - 1], h0[*i] - MIN_PANE);
-                        h[*i - 1] = h0[*i - 1] + dy;
-                        h[*i] = h0[*i] - dy;
-                    }
+                    // the panes may take what the plot leaves above its 120 points; the other panes'
+                    // heights stay as they were, so this one stops there
+                    let have = (ui.available_height() - TIME_H - inset - 120.0).max(MIN_PANE);
+                    let others: f32 = (0..n).filter(|k| k != i).map(|k| h0.get(k).copied().unwrap_or(SUB_H)).sum();
+                    let max = (have - others).max(MIN_PANE);
+                    let mut h: Vec<f32> = (0..n).map(|k| h0.get(k).copied().unwrap_or(SUB_H)).collect();
+                    h[*i] = (h0.get(*i).copied().unwrap_or(SUB_H) - dy).clamp(MIN_PANE, max);
                     if self.pane_h.len() < n { self.pane_h.resize(n, SUB_H); }
                     self.pane_h[..n].copy_from_slice(&h);
                 }
@@ -1135,16 +1150,21 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_divider_resizes_only_the_two_panes_around_it() {
+    fn a_pane_divider_resizes_only_the_pane_under_it_and_the_others_keep_their_heights() {
         let (a, ctx) = (agg(), egui::Context::default());
         let mut ch = Chart { heat: false, ..Default::default() };
         frames(&ctx, &mut ch, &a, vec![vec![], vec![]]);
-        assert!(ch.pane_tops.len() >= 2, "three panes are on");
+        assert!(ch.pane_tops.len() >= 2, "at least two panes are on");
         let (x, y) = (600.0, ch.pane_tops[1]);
-        // drag the divider between the first two panes down 20: the upper grows, the lower shrinks, the plot stays
+        // drag the second pane's top divider down 20: only that pane shrinks, the others keep their heights
         frames(&ctx, &mut ch, &a, vec![vec![mv(x, y)], vec![btn(x, y, true)], vec![mv(x, y + 20.0)], vec![btn(x, y + 20.0, false)], vec![], vec![]]);
-        assert!((ch.pane_h[0] - (SUB_H + 20.0)).abs() < 1.0, "{:?}", ch.pane_h);
         assert!((ch.pane_h[1] - (SUB_H - 20.0)).abs() < 1.0, "{:?}", ch.pane_h);
+        assert!(ch.pane_h.iter().enumerate().filter(|(k, _)| *k != 1).all(|(_, h)| (h - SUB_H).abs() < 1.0), "{:?}", ch.pane_h);
+        // drag it far up: only that pane grows, the others still keep their heights
+        let y = ch.pane_tops[1];
+        frames(&ctx, &mut ch, &a, vec![vec![mv(x, y)], vec![btn(x, y, true)], vec![mv(x, y - 400.0)], vec![btn(x, y - 400.0, false)], vec![], vec![]]);
+        assert!(ch.pane_h[1] > SUB_H + 10.0, "{:?}", ch.pane_h);
+        assert!(ch.pane_h.iter().enumerate().filter(|(k, _)| *k != 1).all(|(_, h)| (h - SUB_H).abs() < 1.0), "{:?}", ch.pane_h);
         assert_eq!(ch.view.view.right, 0.0);
     }
 
@@ -1169,6 +1189,47 @@ mod tests {
         frames(&ctx, &mut ch, &a, vec![vec![mv(x, y)], vec![btn(x, y, true)], vec![btn(x, y, false)], vec![btn(x, y, true)], vec![btn(x, y, false)], vec![]]);
         assert_eq!(ch.pane_zoom[0], 1.0);
         assert_eq!(ch.pane_shift[0], 0.0);
+    }
+
+    #[test]
+    fn a_value_axis_drag_scales_only_that_pane_even_near_its_top_divider() {
+        let (a, ctx) = (agg(), egui::Context::default());
+        let mut ch = Chart { heat: false, ..Default::default() };
+        frames(&ctx, &mut ch, &a, vec![vec![], vec![]]);
+        assert!(ch.pane_rects.len() >= 2, "two panes are on");
+        let (r0, r1) = (ch.pane_rects[0], ch.pane_rects[1]);
+        let h0 = ch.pane_h.clone();
+        // 2 px under the second pane's top divider, in the numbers column: it still scales that
+        // pane's values only, the first pane's zoom and every pane's height stay
+        let (x, y) = (r1.right() + 20.0, r1.top() + 2.0);
+        frames(&ctx, &mut ch, &a, vec![vec![mv(x, y)], vec![btn(x, y, true)], vec![mv(x, y + 30.0)], vec![mv(x, y + 60.0)], vec![btn(x, y + 60.0, false)], vec![], vec![]]);
+        assert!(ch.pane_zoom[1] > 1.2, "{:?}", ch.pane_zoom);
+        assert_eq!(ch.pane_zoom.first().copied().unwrap_or(1.0), 1.0, "the first pane kept its zoom");
+        assert_eq!(ch.pane_h, h0, "no pane was resized");
+        // dragging the first pane's value axis leaves the second pane's zoom alone too
+        let (x0, y0) = (r0.right() + 20.0, r0.center().y);
+        frames(&ctx, &mut ch, &a, vec![vec![mv(x0, y0)], vec![btn(x0, y0, true)], vec![mv(x0, y0 - 30.0)], vec![mv(x0, y0 - 60.0)], vec![btn(x0, y0 - 60.0, false)], vec![], vec![]]);
+        assert!(ch.pane_zoom[0] < 0.8, "{:?}", ch.pane_zoom);
+        assert!(ch.pane_zoom[1] > 1.2, "the second pane kept its zoom: {:?}", ch.pane_zoom);
+        assert_eq!(ch.pane_h, h0, "no pane was resized");
+    }
+
+    #[test]
+    fn show_copy_puts_a_sub_pane_builtin_copy_in_its_place() {
+        // a name no user file is likely to shadow as a main-chart script
+        let stem = crate::builtin::find_sub("Long___short").unwrap().stem();
+        if crate::script::draws_on_main(&stem) { return; }
+        let mut ch = Chart::default();
+        ch.panes.iter_mut().find(|(p, _)| p.key() == "chart.ls").unwrap().1 = true;
+        ch.pane_order = vec!["chart.vol".into(), "chart.ls".into(), "chart.rsi".into()];
+        ch.show_copy(&stem);
+        assert!(ch.scripts.iter().any(|s| *s == stem));
+        assert!(!ch.panes.iter().find(|(p, _)| p.key() == "chart.ls").unwrap().1, "the built-in pane stays off");
+        assert_eq!(ch.pane_order, ["chart.vol", "script:Long___short", "chart.rsi"]);
+        // a second Modify reuses the copy's slot instead of adding a duplicate
+        ch.show_copy(&stem);
+        assert_eq!(ch.pane_order, ["chart.vol", "script:Long___short", "chart.rsi"]);
+        assert_eq!(ch.scripts.iter().filter(|s| s.as_str() == stem).count(), 1);
     }
 
     #[test]

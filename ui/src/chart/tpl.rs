@@ -4,8 +4,9 @@
 use super::*;
 
 /// One saved layout: the built-in panes and their switches, the custom indicators, the layout order
-/// and the main-chart indicator.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+/// and the main-chart indicator; the panes' value-axis zoom / pan belong to the template too, so
+/// switching templates brings that template's scaling back instead of leaking it to the next one.
+#[derive(Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Template {
     pub name: String,
     pub panes: Vec<(Pane, bool)>,
@@ -13,6 +14,10 @@ pub(crate) struct Template {
     pub order: Vec<String>,
     pub main: Option<String>,
     pub main_on: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zoom: Vec<f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shift: Vec<f32>,
 }
 
 /// A command picked in the manager, applied after its window closes.
@@ -40,6 +45,13 @@ fn fit_count(widths: &[f32], avail: f32, gap: f32) -> usize {
 }
 
 impl Template {
+    /// Whether two templates hold the same chart layout (the pane zoom / pan is per-template state,
+    /// not part of what the bundled pack defines).
+    fn same_layout(&self, other: &Template) -> bool {
+        self.name == other.name && self.panes == other.panes && self.scripts == other.scripts
+            && self.order == other.order && self.main == other.main && self.main_on == other.main_on
+    }
+
     /// 组成内容: "主:三色K线  副:RSI  副:MACD". A script marked `{主图}` (or run by name from the command
     /// line) draws over the candles instead of taking a pane, so it fills the main slot: the template does
     /// not keep a separate main-indicator field for it.
@@ -89,7 +101,7 @@ impl Chart {
         let mut n = 0;
         for tp in bundled() {
             match self.templates.iter_mut().find(|t| t.name == tp.name) {
-                Some(t) if t != tp => { *t = tp.clone(); n += 1; }
+                Some(t) if !t.same_layout(tp) => { *t = tp.clone(); n += 1; }
                 Some(_) => {}
                 None => { self.templates.push(tp.clone()); n += 1; }
             }
@@ -149,24 +161,41 @@ impl Chart {
         if let Some(i) = pick { self.apply_template(i); }
     }
 
-    /// 当前模板: the first template whose saved layout is exactly what is on screen. Another
-    /// indicator, another window count, another order or the main indicator switched off all break
-    /// the match, so a name only stays lit while it still describes the chart.
+    /// 当前模板: the template last applied or saved while its layout is still what is on screen;
+    /// otherwise the first template whose layout matches. Another indicator, another window count,
+    /// another order or the main indicator switched off breaks the match, so no name stays lit while
+    /// it no longer describes the chart.
     pub(crate) fn active_template(&self) -> Option<usize> {
-        self.templates.iter().position(|tp| {
-            // `apply_template` moves a `{主图}` formula out of the script list into the main slot;
-            // compare that same layout, or such a template never lights up / checks after a click
-            let (mut scripts, mut main, mut main_on) = (tp.scripts.clone(), tp.main.clone(), tp.main_on);
-            if let Some(over) = scripts.iter().find(|s| crate::script::draws_on_main(s)).cloned() {
-                scripts.retain(|s| *s != over);
-                if main.is_none() { (main, main_on) = (Some(over), true); }
-            }
-            // `show()` pushes built-in panes added after a layout was saved, all switched off: compare
-            // the panes the chart actually draws, or an old template never lights up after a click
-            let drawn = |ps: &[(Pane, bool)]| -> Vec<Pane> { ps.iter().filter(|(_, on)| *on).map(|(p, _)| *p).collect() };
-            drawn(&tp.panes) == drawn(&self.panes) && scripts == self.scripts && tp.order == self.pane_order
-                && main == self.main_ind && main_on == self.main_ind_on
-        })
+        if let Some(i) = self.tpl_cur {
+            if self.templates.get(i).is_some_and(|tp| self.template_matches(tp)) { return Some(i); }
+        }
+        self.templates.iter().position(|tp| self.template_matches(tp))
+    }
+
+    /// Whether the chart's layout is `tp`'s.
+    fn template_matches(&self, tp: &Template) -> bool {
+        // `apply_template` moves a `{主图}` formula out of the script list into the main slot;
+        // compare that same layout, or such a template never lights up / checks after a click
+        let (mut scripts, mut main, mut main_on) = (tp.scripts.clone(), tp.main.clone(), tp.main_on);
+        if let Some(over) = scripts.iter().find(|s| crate::script::draws_on_main(s)).cloned() {
+            scripts.retain(|s| *s != over);
+            if main.is_none() { (main, main_on) = (Some(over), true); }
+        }
+        // `show()` pushes built-in panes added after a layout was saved, all switched off: compare
+        // the panes the chart actually draws, or an old template never lights up after a click
+        let drawn = |ps: &[(Pane, bool)]| -> Vec<Pane> { ps.iter().filter(|(_, on)| *on).map(|(p, _)| *p).collect() };
+        drawn(&tp.panes) == drawn(&self.panes) && scripts == self.scripts && tp.order == self.pane_order
+            && main == self.main_ind && main_on == self.main_ind_on
+    }
+
+    /// Keeps the remembered template index on the same template after it moves from `from` to `to`.
+    fn retarget_tpl_cur(&mut self, from: usize, to: usize) {
+        match self.tpl_cur {
+            Some(i) if i == from => self.tpl_cur = Some(to),
+            Some(i) if i >= to && i < from => self.tpl_cur = Some(i + 1),
+            Some(i) if i > from && i <= to => self.tpl_cur = Some(i - 1),
+            _ => {}
+        }
     }
 
     /// 置顶: the template at `i` moves to the front, the rest keep their order. The new order is
@@ -177,6 +206,7 @@ impl Chart {
         if i == 0 { return; }
         let tp = self.templates.remove(i);
         self.templates.insert(0, tp);
+        self.retarget_tpl_cur(i, 0);
         self.tpl_save_now = true;
     }
 
@@ -185,9 +215,17 @@ impl Chart {
 
     /// Shows the saved layout: window count, indicators and their order come back together.
     pub(crate) fn apply_template(&mut self, i: usize) {
+        if self.templates.get(i).is_none() { return; }
+        // remember the zoom / pan under the template on screen now, then bring back the target's own:
+        // a template never saved with any comes back auto-fit, never with the previous template's
+        if let Some(cur) = self.active_template().filter(|k| *k != i) {
+            let (zoom, shift) = (self.pane_zoom.clone(), self.pane_shift.clone());
+            if let Some(t) = self.templates.get_mut(cur) { t.zoom = zoom; t.shift = shift; }
+        }
         let Some(tp) = self.templates.get(i) else { return };
         let (panes, mut scripts, order) = (tp.panes.clone(), tp.scripts.clone(), tp.order.clone());
         let (mut main, mut main_on) = (tp.main.clone(), tp.main_on);
+        let (zoom, shift) = (tp.zoom.clone(), tp.shift.clone());
         // a `{主图}` formula a template still lists as a script draws over the candles: it comes back to the
         // main indicator's slot, where 主图指标 and the next 另存为 see it (templates saved before that was so)
         if let Some(over) = scripts.iter().find(|s| crate::script::draws_on_main(s)).cloned() {
@@ -198,6 +236,11 @@ impl Chart {
         self.scripts = scripts;
         self.pane_order = order;
         (self.main_ind, self.main_ind_on) = (main, main_on);
+        self.pane_zoom = zoom;
+        self.pane_shift = shift;
+        self.pane_zoom_drag = None;
+        self.pane_pan = None;
+        self.tpl_cur = Some(i);
     }
 
     /// PageDown / PageUp: the next / previous template by its place in the list, wrapping at both
@@ -233,11 +276,13 @@ impl Chart {
         let tp = Template {
             name: name.clone(), panes: self.panes.clone(), scripts: self.scripts.clone(), order,
             main: self.main_ind.clone(), main_on: self.main_ind_on,
+            zoom: self.pane_zoom.clone(), shift: self.pane_shift.clone(),
         };
-        match self.templates.iter().position(|x| x.name == name) {
-            Some(i) => self.templates[i] = tp,
-            None => self.templates.push(tp),
-        }
+        let i = match self.templates.iter().position(|x| x.name == name) {
+            Some(i) => { self.templates[i] = tp; i }
+            None => { self.templates.push(tp); self.templates.len() - 1 }
+        };
+        self.tpl_cur = Some(i);
     }
 
     /// The 模板管理 and 改名 windows.
@@ -331,10 +376,15 @@ impl Chart {
                 }
                 Act::Delete(i) => {
                     if i < self.templates.len() { self.templates.remove(i); }
+                    match self.tpl_cur {
+                        Some(k) if k == i => self.tpl_cur = None,
+                        Some(k) if k > i => self.tpl_cur = Some(k - 1),
+                        _ => {}
+                    }
                     self.tpl_sel = None;
                 }
-                Act::Up(i) => if i > 0 { self.templates.swap(i, i - 1); self.tpl_sel = Some(i - 1); },
-                Act::Down(i) => if i + 1 < self.templates.len() { self.templates.swap(i, i + 1); self.tpl_sel = Some(i + 1); },
+                Act::Up(i) => if i > 0 { self.templates.swap(i, i - 1); self.retarget_tpl_cur(i, i - 1); self.tpl_sel = Some(i - 1); },
+                Act::Down(i) => if i + 1 < self.templates.len() { self.templates.swap(i, i + 1); self.retarget_tpl_cur(i, i + 1); self.tpl_sel = Some(i + 1); },
                 Act::Top(i) => self.top_template(i),
             }
         }
@@ -345,6 +395,81 @@ impl Chart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two templates may hold the same layout (e.g. two names pointing at one indicator setup):
+    /// the one applied stays lit and PageDown / PageUp move by its place in the list, not from the
+    /// first layout match, which sent PageDown from the twin to the template after the earlier one.
+    #[test]
+    fn templates_keep_their_own_pane_value_axis_zoom() {
+        let mk = |n: &str, p: Pane| Template { name: n.into(), panes: vec![(p, true)], scripts: vec![], order: vec![], main: None, main_on: false, ..Default::default() };
+        let mut c = Chart::default();
+        c.templates.push(mk("a", Pane::Rsi));
+        c.templates.push(mk("b", Pane::Macd));
+        c.apply_template(0);
+        c.pane_zoom = vec![1.5];
+        c.pane_shift = vec![0.2];
+        // switching away remembers a's zoom and gives b its own: auto-fit, never a's zoom
+        c.apply_template(1);
+        assert!(c.pane_zoom.is_empty(), "b starts auto-fit, not with a's zoom: {:?}", c.pane_zoom);
+        assert!(c.pane_shift.is_empty(), "{:?}", c.pane_shift);
+        c.pane_zoom = vec![0.7];
+        // switching back restores a's own zoom and pan
+        c.apply_template(0);
+        assert_eq!(c.pane_zoom, vec![1.5]);
+        assert_eq!(c.pane_shift, vec![0.2]);
+        c.apply_template(1);
+        assert_eq!(c.pane_zoom, vec![0.7]);
+        assert!(c.pane_shift.is_empty());
+        // saving a template records the current zoom / pan with it
+        c.tpl_name = "b".into();
+        c.pane_shift = vec![0.3];
+        c.save_template();
+        let b = c.templates.iter().position(|t| t.name == "b").unwrap();
+        assert_eq!(c.templates[b].zoom, vec![0.7]);
+        assert_eq!(c.templates[b].shift, vec![0.3]);
+        // the zoom / pan is per-template state, not part of the layout the bundled pack compares
+        assert!(c.templates[b].same_layout(&mk("b", Pane::Macd)), "zoom / pan is not a layout change");
+    }
+
+    #[test]
+    fn paging_keeps_its_place_when_two_templates_share_a_layout() {
+        let mk = |n: &str, p: Pane| Template { name: n.into(), panes: vec![(p, true)], scripts: vec![], order: vec![], main: None, main_on: false, ..Default::default() };
+        let mut c = Chart::default();
+        for (n, p) in [("a", Pane::Vol), ("b", Pane::Rsi), ("b2", Pane::Rsi), ("c", Pane::Macd)] { c.templates.push(mk(n, p)); }
+        c.apply_template(2);
+        assert_eq!(c.active_template(), Some(2), "the applied name stays lit, not the first twin");
+        c.step_template(true);
+        assert_eq!(c.active_template(), Some(3), "PageDown goes to the template after the applied one");
+        c.step_template(false);
+        assert_eq!(c.active_template(), Some(2));
+        c.step_template(false);
+        assert_eq!(c.active_template(), Some(1), "PageUp reaches the twin before it");
+        c.step_template(true);
+        assert_eq!(c.active_template(), Some(2), "PageDown from the first twin reaches the second, not past it");
+        c.apply_template(3);
+        c.step_template(true);
+        assert_eq!(c.active_template(), Some(0), "PageDown wraps from the last template to the first");
+        // editing breaks the match; restoring it brings the remembered name back
+        c.apply_template(2);
+        c.panes.push((Pane::Macd, true));
+        assert_eq!(c.active_template(), None);
+        c.panes.pop();
+        assert_eq!(c.active_template(), Some(2));
+        // 置顶 keeps the remembered template
+        c.apply_template(2);
+        c.top_template(3);
+        assert_eq!(c.templates[0].name, "c");
+        assert_eq!(c.active_template(), Some(3), "b2 stays lit after the list moves");
+        c.top_template(3);
+        assert_eq!(c.templates[0].name, "b2");
+        assert_eq!(c.active_template(), Some(0), "b2 stays lit when it moves to the front");
+        // saving under an existing name remembers that name, not an earlier twin
+        c.panes = vec![(Pane::Rsi, true)];
+        c.tpl_name = "b".into();
+        c.save_template();
+        let b = c.templates.iter().position(|t| t.name == "b").unwrap();
+        assert_eq!(c.active_template(), Some(b));
+    }
 
     #[test]
     fn the_bundled_pack_installs_and_a_newer_pack_brings_old_installs_in_line() {
@@ -387,7 +512,7 @@ mod tests {
     fn move_to_top_pulls_a_template_to_the_front_and_keeps_the_rest_in_order() {
         let mut c = Chart::default();
         for n in ["a", "b", "c", "d"] {
-            c.templates.push(Template { name: n.into(), panes: vec![], scripts: vec![], order: vec![], main: None, main_on: false });
+            c.templates.push(Template { name: n.into(), panes: vec![], scripts: vec![], order: vec![], main: None, main_on: false, ..Default::default() });
         }
         c.top_template(2);
         let names: Vec<&str> = c.templates.iter().map(|tp| tp.name.as_str()).collect();
@@ -405,7 +530,7 @@ mod tests {
     #[test]
     fn an_old_template_still_lights_when_the_program_added_an_off_pane_since_it_was_saved() {
         let mut c = Chart::default();
-        c.templates.push(Template { name: "t".into(), panes: vec![(Pane::Vol, true)], scripts: vec![], order: vec![], main: None, main_on: false });
+        c.templates.push(Template { name: "t".into(), panes: vec![(Pane::Vol, true)], scripts: vec![], order: vec![], main: None, main_on: false, ..Default::default() });
         c.apply_template(0);
         assert_eq!(c.active_template(), Some(0));
         // `show()` pushes the built-in panes a saved layout predates, all off
@@ -421,7 +546,7 @@ mod tests {
         let Some((stem, ..)) = crate::script::tdx_list().into_iter().find(|s| s.3) else { return };
         let mut c = Chart::default();
         // a template saved before `{主图}` formulas took the main slot: it lists one as a script
-        c.templates.push(Template { name: "t".into(), panes: vec![], scripts: vec![stem.clone(), "gone".into()], order: vec![], main: None, main_on: false });
+        c.templates.push(Template { name: "t".into(), panes: vec![], scripts: vec![stem.clone(), "gone".into()], order: vec![], main: None, main_on: false, ..Default::default() });
         c.apply_template(0);
         assert_eq!(c.main_ind.as_deref(), Some(stem.as_str()));
         assert!(c.main_ind_on);
@@ -435,7 +560,7 @@ mod tests {
         // 线性回归通道 and friends are `{主图}` formulas: run by name from the command line they sit in
         // `scripts` but draw over the candles, so the manager must not call them a 副图 nor say 主:无
         let Some((stem, name, ..)) = crate::script::tdx_list().into_iter().find(|s| s.3) else { return };
-        let tp = Template { name: "t".into(), panes: vec![], scripts: vec![stem.clone()], order: vec![], main: None, main_on: false };
+        let tp = Template { name: "t".into(), panes: vec![], scripts: vec![stem.clone()], order: vec![], main: None, main_on: false, ..Default::default() };
         let c = tp.content();
         assert!(c.starts_with(&format!("{}:{stem}", t("tpl.main"))), "{c}");
         assert!(!c.contains(&format!("{}:{stem}", t("tpl.sub"))), "{c}");
@@ -457,9 +582,9 @@ mod tests {
         c.save_template();
         c.tpl_name = "组合2".into();
         c.save_template();
-        assert_eq!(c.active_template(), Some(0));
+        assert_eq!(c.active_template(), Some(1), "the name just saved is the lit one, even with the same layout");
         c.apply_template(0);
-        assert_eq!(c.active_template(), Some(0));
+        assert_eq!(c.active_template(), Some(0), "picking the twin lights it instead");
         // another main indicator, another window, a reorder: no name stays lit
         c.main_ind = Some("other".into());
         assert_eq!(c.active_template(), None);
@@ -485,7 +610,7 @@ mod tests {
     fn paging_steps_through_templates_and_wraps_at_both_ends() {
         let mut c = Chart::default();
         for (n, p) in [("a", Pane::Vol), ("b", Pane::Rsi), ("c", Pane::Macd)] {
-            c.templates.push(Template { name: n.into(), panes: vec![(p, true)], scripts: vec![], order: vec![], main: None, main_on: false });
+            c.templates.push(Template { name: n.into(), panes: vec![(p, true)], scripts: vec![], order: vec![], main: None, main_on: false, ..Default::default() });
         }
         c.apply_template(0);
         assert_eq!(c.active_template(), Some(0));

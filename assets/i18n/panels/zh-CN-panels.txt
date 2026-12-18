@@ -281,6 +281,7 @@ Indicator name = 指标名称
 Indicator name is required = 指标名称不能为空
 TradingView hint = TypeScript/JavaScript 指标：数据 d.open/high/low/close/vol 等，指标函数 ta.sma/ema/rma/stdev/rsi/zscore，用 plot(...) 输出；画线方法决定主图或副图
 Test indicator = 测试指标
+This is Pine Script. Depth's TradingView indicators are TypeScript/JavaScript: port the logic to ta.sma / ta.ema / ta.rsi / ta.stdev over d.close, d.vol, d.cvd, d.buy, d.sell, d.oi, d.funding, then plot(...). = 这是 Pine Script。Depth 的 TradingView 指标使用 TypeScript/JavaScript：请把逻辑改写成对 d.close、d.vol、d.cvd、d.buy、d.sell、d.oi、d.funding 使用 ta.sma / ta.ema / ta.rsi / ta.stdev，再用 plot(...) 输出。
 Test passed = 测试通过
 lines = 条线
 No plots returned = 没有输出任何线

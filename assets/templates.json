@@ -1,6 +1,6 @@
 [
   {
-    "name": "超级通道",
+    "name": "看趋势",
     "panes": [
       [
         "Vol",
@@ -64,21 +64,20 @@
       ]
     ],
     "scripts": [
-      "TDX技术_MACD做空建仓"
+      "tdx_macd"
     ],
     "order": [
       "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
       "chart.rsi",
-      "script:TDX技术_MACD做空建仓"
+      "chart.macd",
+      "chart.macd",
+      "chart.macd"
     ],
-    "main": "超级通道",
+    "main": "TDX技术_EXPMA主图",
     "main_on": true
   },
   {
-    "name": "道西风线性MACD",
+    "name": "趋势与强度",
     "panes": [
       [
         "Vol",
@@ -142,22 +141,23 @@
       ]
     ],
     "scripts": [
-      "TDX技术_线性加宽MACD",
-      "TDX技术_短线操盘量能"
+      "TDX技术_ADX",
+      "TDX技术_XDMI"
     ],
     "order": [
       "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
       "chart.rsi",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "script:TDX技术_线性加宽MACD"
+      "script:TDX技术_MACD做空建仓",
+      "script:TDX技术_MACD箱体"
     ],
-    "main": "道西风主图",
+    "main": "TDX技术_EXPMA主图",
     "main_on": true
   },
   {
-    "name": "CVD",
+    "name": "动能强度",
     "panes": [
       [
         "Vol",
@@ -165,7 +165,7 @@
       ],
       [
         "Cvd",
-        true
+        false
       ],
       [
         "Oi",
@@ -221,7 +221,163 @@
       ]
     ],
     "scripts": [
-      "TDX技术_OI对比价格"
+      "动能强度"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.rsi",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd"
+    ],
+    "main": "BBIBOLL",
+    "main_on": true
+  },
+  {
+    "name": "鳄鱼",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_量能MACD"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.rsi",
+      "script:TDX技术_介入时机",
+      "script:TDX技术_量能MACD"
+    ],
+    "main": "TDX技术_鳄鱼三线P",
+    "main_on": true
+  },
+  {
+    "name": "龙潭股穴",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_龙潭股穴副图"
     ],
     "order": [
       "chart.macd",
@@ -229,9 +385,165 @@
       "chart.macd",
       "chart.macd",
       "chart.macd",
-      "script:TDX技术_OI对比价格"
+      "script:TDX技术_新五位分区趋"
     ],
-    "main": "道西风主图",
+    "main": "MA",
+    "main_on": true
+  },
+  {
+    "name": "波段大师",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_波段大师",
+      "TDX技术_MASTOCHRSI"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.rsi",
+      "script:TDX技术_MASTOCHRSI"
+    ],
+    "main": null,
+    "main_on": false
+  },
+  {
+    "name": "EXPMA",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_KDJ叠MACD"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.rsi",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd"
+    ],
+    "main": "TDX技术_EXPMA主图",
     "main_on": true
   },
   {
@@ -313,6 +625,242 @@
     "main_on": true
   },
   {
+    "name": "MACD箱体",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_江恩八黄金割",
+      "TDX技术_MACD箱体"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.rsi",
+      "script:TDX技术_MACD做空建仓",
+      "script:TDX技术_MACD箱体"
+    ],
+    "main": null,
+    "main_on": false
+  },
+  {
+    "name": "超级通道",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_MACD做空建仓"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.rsi",
+      "script:TDX技术_MACD做空建仓"
+    ],
+    "main": "超级通道",
+    "main_on": true
+  },
+  {
+    "name": "CVD",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        true
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_OI对比价格"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.rsi",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "script:TDX技术_OI对比价格"
+    ],
+    "main": "道西风主图",
+    "main_on": true
+  },
+  {
     "name": "多空",
     "panes": [
       [
@@ -388,84 +936,6 @@
       "script:TDX技术_多空对比精炼"
     ],
     "main": "MA",
-    "main_on": true
-  },
-  {
-    "name": "OBV和区间成交量",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "obv_st"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.rsi",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "script:TDX技术_线性加宽MACD"
-    ],
-    "main": "vp_poc",
     "main_on": true
   },
   {
@@ -626,84 +1096,6 @@
     "main_on": false
   },
   {
-    "name": "看趋势做短线3",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_线性加宽MACD"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.rsi",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "script:TDX技术_线性加宽MACD"
-    ],
-    "main": "TDX技术_判势主图",
-    "main_on": true
-  },
-  {
     "name": "看趋势做短线2",
     "panes": [
       [
@@ -780,85 +1172,6 @@
     ],
     "main": "TDX技术_顾比牛熊",
     "main_on": true
-  },
-  {
-    "name": "绝密EXPMA",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_绝密EXPMA",
-      "TDX技术_主力潜伏"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.rsi",
-      "script:TDX技术_主力潜伏"
-    ],
-    "main": null,
-    "main_on": false
   },
   {
     "name": "两仪四象波改",
@@ -939,84 +1252,6 @@
     "main_on": true
   },
   {
-    "name": "三K金标准差",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_主力吸筹波段"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.rsi",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "script:TDX技术_主力吸筹波段"
-    ],
-    "main": "TDX技术_三K金标准差",
-    "main_on": true
-  },
-  {
     "name": "主散持仓",
     "panes": [
       [
@@ -1081,7 +1316,6 @@
       ]
     ],
     "scripts": [
-      "TDX技术_高低四区",
       "TDX技术_主散持仓"
     ],
     "order": [
@@ -1092,84 +1326,7 @@
       "chart.rsi",
       "script:TDX技术_主散持仓"
     ],
-    "main": "精准买卖主图",
-    "main_on": true
-  },
-  {
-    "name": "KDJ加MACD",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_KDJ叠MACD"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.rsi",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd"
-    ],
-    "main": "TDX技术_判势主图",
+    "main": "MA",
     "main_on": true
   },
   {
@@ -1329,84 +1486,6 @@
     "main_on": true
   },
   {
-    "name": "鳄鱼",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_介入时机"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.rsi",
-      "script:TDX技术_介入时机"
-    ],
-    "main": "TDX技术_鳄鱼三线P",
-    "main_on": true
-  },
-  {
     "name": "天人合一",
     "panes": [
       [
@@ -1482,85 +1561,6 @@
       "script:TDX技术_天人合一"
     ],
     "main": "TDX技术_江恩八割筹码",
-    "main_on": true
-  },
-  {
-    "name": "看趋势",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_主力强度多空"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.rsi",
-      "script:TDX技术_MACD做空建仓",
-      "script:TDX技术_准备抄底"
-    ],
-    "main": "TDX技术_江恩八黄金割",
     "main_on": true
   },
   {
@@ -2188,85 +2188,6 @@
     "main_on": false
   },
   {
-    "name": "波段大师",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_波段大师",
-      "TDX技术_MASTOCHRSI"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.rsi",
-      "script:TDX技术_MASTOCHRSI"
-    ],
-    "main": null,
-    "main_on": false
-  },
-  {
     "name": "江恩八割箱体",
     "panes": [
       [
@@ -2501,86 +2422,6 @@
     ],
     "main": "TDX技术_顾比牛熊",
     "main_on": true
-  },
-  {
-    "name": "MACD箱体",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_江恩八黄金割",
-      "TDX技术_MACD箱体"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "chart.rsi",
-      "script:TDX技术_MACD做空建仓",
-      "script:TDX技术_MACD箱体"
-    ],
-    "main": null,
-    "main_on": false
   },
   {
     "name": "动量指数",
@@ -3363,81 +3204,6 @@
       "script:TDX技术_资金拉升副图"
     ],
     "main": "MA",
-    "main_on": true
-  },
-  {
-    "name": "布林MACD",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        true
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [],
-    "order": [
-      "chart.macd",
-      "chart.rsi",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd"
-    ],
-    "main": "tdx_boll",
     "main_on": true
   },
   {
@@ -5870,84 +5636,6 @@
     "main_on": true
   },
   {
-    "name": "龙潭股穴",
-    "panes": [
-      [
-        "Vol",
-        false
-      ],
-      [
-        "Cvd",
-        false
-      ],
-      [
-        "Oi",
-        false
-      ],
-      [
-        "Funding",
-        false
-      ],
-      [
-        "Basis",
-        false
-      ],
-      [
-        "Ls",
-        false
-      ],
-      [
-        "Premium",
-        false
-      ],
-      [
-        "Ofi",
-        false
-      ],
-      [
-        "BookFlow",
-        false
-      ],
-      [
-        "Rsi",
-        false
-      ],
-      [
-        "Macd",
-        false
-      ],
-      [
-        "Delta",
-        false
-      ],
-      [
-        "Iv",
-        false
-      ],
-      [
-        "Skew",
-        false
-      ],
-      [
-        "Fear",
-        false
-      ]
-    ],
-    "scripts": [
-      "TDX技术_龙潭股穴副图"
-    ],
-    "order": [
-      "chart.macd",
-      "chart.rsi",
-      "chart.macd",
-      "chart.macd",
-      "chart.macd",
-      "script:TDX技术_新五位分区趋"
-    ],
-    "main": "MA",
-    "main_on": true
-  },
-  {
     "name": "超级龙脉",
     "panes": [
       [
@@ -6102,6 +5790,318 @@
       "script:TDX技术_线性加宽MACD"
     ],
     "main": "MA",
+    "main_on": true
+  },
+  {
+    "name": "Delta and CVD",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "delta_and_cvd"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.rsi",
+      "script:TDX技术_MACD做空建仓",
+      "script:TDX技术_MACD箱体"
+    ],
+    "main": "TDX技术_江恩八黄金割",
+    "main_on": true
+  },
+  {
+    "name": "DPO",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "DPO"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.rsi",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd"
+    ],
+    "main": "TDX技术_EXPMA主图",
+    "main_on": true
+  },
+  {
+    "name": "抄底",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_主力吸筹波段"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.rsi",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "script:TDX技术_主力吸筹波段"
+    ],
+    "main": "TDX技术_三K金标准差",
+    "main_on": true
+  },
+  {
+    "name": "抄底2",
+    "panes": [
+      [
+        "Vol",
+        false
+      ],
+      [
+        "Cvd",
+        false
+      ],
+      [
+        "Oi",
+        false
+      ],
+      [
+        "Funding",
+        false
+      ],
+      [
+        "Basis",
+        false
+      ],
+      [
+        "Ls",
+        false
+      ],
+      [
+        "Premium",
+        false
+      ],
+      [
+        "Ofi",
+        false
+      ],
+      [
+        "BookFlow",
+        false
+      ],
+      [
+        "Rsi",
+        false
+      ],
+      [
+        "Macd",
+        false
+      ],
+      [
+        "Delta",
+        false
+      ],
+      [
+        "Iv",
+        false
+      ],
+      [
+        "Skew",
+        false
+      ],
+      [
+        "Fear",
+        false
+      ]
+    ],
+    "scripts": [
+      "TDX技术_主力潜伏"
+    ],
+    "order": [
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.macd",
+      "chart.rsi",
+      "script:TDX技术_主力潜伏"
+    ],
+    "main": "TDX技术_EXPMA主图",
     "main_on": true
   }
 ]

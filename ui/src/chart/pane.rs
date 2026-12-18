@@ -336,7 +336,7 @@ impl Chart {
                 // only NODRAW lines: nothing to draw or scale, but their names and values still show
                 if seen.is_empty() {
                     for (k, pl) in o.plots.iter().enumerate() {
-                        let col = pl.color.as_deref().and_then(script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
+                        let col = pl.color.as_deref().and_then(script_color).unwrap_or_else(|| default_line_color(k));
                         if let Some(v) = pl.vals.get(hov).filter(|v| v.is_finite()) {
                             let s = if pl.title.is_empty() { fmt_big(*v) } else { format!("{} {}", pl.title, fmt_big(*v)) };
                             lx = label(s, col, lx);
@@ -357,7 +357,7 @@ impl Chart {
                 };
                 for (k, pl) in o.plots.iter().enumerate() {
                     flush(pl.order);
-                    let col = pl.color.as_deref().and_then(script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
+                    let col = pl.color.as_deref().and_then(script_color).unwrap_or_else(|| default_line_color(k));
                     // NODRAW: no line/bars, the legend entry below still shows
                     if !pl.nodraw && pl.hist {
                         for (j, v) in pl.vals[i0..=i1].iter().enumerate().filter(|(_, v)| v.is_finite() && **v != 0.0) {
@@ -511,7 +511,7 @@ pub(super) fn draw_shape(painter: &egui::Painter, o: &crate::script::Out, k: usi
     use crate::tdx::Shape;
     let p = painter.with_clip_rect(clip);
     let x = |i: usize| fr.x(i as f32);
-    let col = |c: &Option<String>, k: usize| c.as_deref().and_then(script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
+    let col = |c: &Option<String>, k: usize| c.as_deref().and_then(script_color).unwrap_or_else(|| default_line_color(k));
     let at = |v: &[f64], i: usize| v.get(i).copied().filter(|v| v.is_finite());
     // a condition counts only when it is a real, non-zero value: DRAWNULL leaves a gap, not a mark
     let truthy = |c: &[f64], i: usize| c.get(i).copied().is_some_and(|v| v.is_finite() && v != 0.0);
@@ -645,6 +645,20 @@ pub(super) fn draw_shape(painter: &egui::Painter, o: &crate::script::Out, k: usi
             if r.height() < 1.0 { r = r.expand2(vec2(0.0, 0.5)); }
             p.rect_filled(r, 0, col(color, k));
         }
+    }
+}
+
+/// Fallback color for an indicator line that names none.
+pub(super) fn default_line_color(k: usize) -> Color32 {
+    match k {
+        0 => Color32::from_rgb(0xff, 0xff, 0xff),
+        1 => Color32::from_rgb(0xff, 0xff, 0x00),
+        2 => Color32::from_rgb(0xff, 0x00, 0xff),
+        3 => Color32::from_rgb(0x00, 0xff, 0x00),
+        4 => Color32::from_rgb(0x00, 0x00, 0xff),
+        5 => Color32::from_rgb(0xff, 0x00, 0x00),
+        6 => Color32::from_rgb(0x80, 0x80, 0x80),
+        _ => [accent(), warn(), purple(), up(), dn()][k % 5],
     }
 }
 

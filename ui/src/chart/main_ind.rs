@@ -343,9 +343,25 @@ impl Chart {
             Some("toggle") => self.toggle_pane(pn),
             Some("clear") => self.remove_pane(pn),
             Some("params") => if let Some(stem) = self.pane_stem(&panes, id) { self.open_params_for(&stem); },
-            Some("edit") => if let Some(stem) = self.pane_stem(&panes, id) { self.edit_formula(&stem); },
+            Some("edit") => {
+                let stem = self.pane_stem(&panes, id);
+                let _ = self.edit_pane_formula(pn, stem, crate::script::dir().as_deref());
+            }
             _ => {}
         }
+    }
+
+    /// 修改当前指标公式: a script opens its file; a built-in sub-pane opens its editable copy (written
+    /// once, as the indicator manager's Modify does) and shows the copy in the pane's place.
+    fn edit_pane_formula(&mut self, pn: Pane, stem: Option<String>, dir: Option<&std::path::Path>) -> Result<(), String> {
+        if let Some(stem) = stem { self.edit_formula(&stem); return Ok(()); }
+        let sub = crate::builtin::SUB.iter().find(|b| b.pane_key == pn.key())
+            .ok_or_else(|| l("Built-in indicator").to_string())?;
+        let src = sub.source.ok_or_else(|| crate::builtin::no_formula().to_string())?;
+        let dir = dir.ok_or_else(|| l("No indicators folder").to_string())?;
+        crate::formula::edit_builtin_copy(sub.name, src, dir)?;
+        self.show_copy(&sub.stem());
+        Ok(())
     }
 
     /// The script a sub-pane shows, if it is a custom indicator.
@@ -516,7 +532,7 @@ fn draw(cx: &Cx, o: &crate::script::Out, legend3: &mut Vec<(String, String, Colo
     let mut tags: Vec<(String, f32, Color32)> = vec![];
     for (k, pl) in o.plots.iter().enumerate() {
         flush(pl.order);
-        let col = pl.color.as_deref().and_then(pane::script_color).unwrap_or_else(|| [accent(), warn(), purple(), up(), dn()][k % 5]);
+        let col = pl.color.as_deref().and_then(pane::script_color).unwrap_or_else(|| pane::default_line_color(k));
         let py = |v: f64| y(match fit { Some((a, b)) => a * v + b, None => v });
         let clip = painter.with_clip_rect(main_plot);
         // NODRAW: no line, but its legend entry below still shows
@@ -779,6 +795,45 @@ mod tests {
         let mut shown = vec![Pane::Script(0), Pane::Script(1)];
         c.order_panes(&mut shown);
         assert!(shown == vec![Pane::Script(1), Pane::Script(0)]);
+    }
+
+    #[test]
+    fn every_builtin_sub_names_a_pane() {
+        let c = Chart::default();
+        for b in crate::builtin::SUB {
+            assert!(c.panes.iter().any(|(p, _)| p.key() == b.pane_key), "{} has no pane {}", b.name, b.pane_key);
+        }
+    }
+
+    #[test]
+    fn the_pane_menu_edit_of_a_builtin_sub_opens_its_editable_copy_in_place() {
+        let d = std::env::temp_dir().join(format!("depth-pane-edit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let sub = crate::builtin::SUB.iter().find(|b| b.pane_key == "chart.macd").unwrap();
+        // a user file could make the script engine classify the copy as an overlay; skip then
+        if crate::script::draws_on_main(&sub.stem()) {
+            let _ = std::fs::remove_dir_all(&d);
+            return;
+        }
+        let mut c = Chart::default();
+        c.panes = vec![(Pane::Vol, true), (Pane::Macd, true)];
+        c.pane_order = vec!["chart.vol".into(), "chart.macd".into()];
+        // 副图 right-click → 修改当前指标公式 on the built-in MACD writes MACD.tdx and shows it in place
+        c.edit_pane_formula(Pane::Macd, None, Some(&d)).unwrap();
+        assert!(d.join("MACD.tdx").exists());
+        assert!(c.scripts.iter().any(|s| s == "MACD"));
+        assert!(!c.panes.iter().find(|(p, _)| p.key() == "chart.macd").unwrap().1);
+        assert_eq!(c.pane_order, ["chart.vol", "script:MACD"]);
+        // again: the user's edits are kept, and the copy is not added twice
+        std::fs::write(d.join("MACD.tdx"), "{名称: MACD}\nX:1;").unwrap();
+        c.edit_pane_formula(Pane::Macd, None, Some(&d)).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("MACD.tdx")).unwrap(), "{名称: MACD}\nX:1;");
+        assert_eq!(c.scripts.iter().filter(|s| *s == "MACD").count(), 1);
+        assert_eq!(c.pane_order, ["chart.vol", "script:MACD"]);
+        // a built-in drawn from live data with no formula is refused rather than treated as a script
+        assert!(c.edit_pane_formula(Pane::Fear, None, Some(&d)).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

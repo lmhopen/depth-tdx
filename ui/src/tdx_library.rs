@@ -1029,6 +1029,13 @@ pub const LIBRARY: &[(&str, &str)] = &[
     ("TDX选股_长线牛基月线.tdx", include_str!("../../assets/tdx_library/TDX选股_长线牛基月线.tdx")),
     ("TDX选股_黄金坑1.tdx", include_str!("../../assets/tdx_library/TDX选股_黄金坑1.tdx")),
     ("TDX选股_龙头趋势启动.tdx", include_str!("../../assets/tdx_library/TDX选股_龙头趋势启动.tdx")),
+    ("BBIBOLL.tdx", include_str!("../../assets/tdx_library/BBIBOLL.tdx")),
+    ("DPO.tdx", include_str!("../../assets/tdx_library/DPO.tdx")),
+    ("MACD.tdx", include_str!("../../assets/tdx_library/MACD.tdx")),
+    ("tdx_boll.tdx", include_str!("../../assets/tdx_library/tdx_boll.tdx")),
+    ("tdx_buy_sell.tdx", include_str!("../../assets/tdx_library/tdx_buy_sell.tdx")),
+    ("tdx_macd.tdx", include_str!("../../assets/tdx_library/tdx_macd.tdx")),
+    ("动能强度.tdx", include_str!("../../assets/tdx_library/动能强度.tdx")),
     // 模板包（assets/templates.json）用到的公式
     ("ALLGAT.tdx", include_str!("../../assets/tdx_library/ALLGAT.tdx")),
     ("MA.tdx", include_str!("../../assets/tdx_library/MA.tdx")),

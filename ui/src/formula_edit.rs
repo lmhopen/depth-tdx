@@ -45,6 +45,10 @@ struct State {
     show_lines: bool,
     /// code font size in the formula box; 0 means the default (a thread-local State starts empty)
     font_size: f32,
+    /// dialog top-left while not maximized; None = centered
+    pos: Option<egui::Pos2>,
+    /// dialog fills the viewport
+    maximized: bool,
 }
 
 impl State {
@@ -206,12 +210,12 @@ impl State {
     }
 
     /// The parameter tab: a note, the table, and Add (up to `MAX_PARAMS` rows).
-    fn params_page(&mut self, ui: &mut Ui, h: f32) {
+    fn params_page(&mut self, ui: &mut Ui, h: f32, w: f32) {
         ui.horizontal(|ui| {
             ui.add_space(16.0);
             egui::Frame::new().fill(bg()).stroke(egui::Stroke::new(1.0, line())).corner_radius(4)
                 .inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-                ui.set_width(828.0);
+                ui.set_width((w - 32.0).max(200.0));
                 ui.set_height(h);
                 // its own scroll state: every ScrollArea in this dialog needs a distinct id_salt, or
                 // they share one persisted offset and each rewrites the other's every frame
@@ -341,14 +345,52 @@ pub fn show(ctx: &egui::Context) {
             .shadow(egui::Shadow { offset: [0, 12], blur: 40, spread: 0, color: Color32::from_black_alpha(if light() { 50 } else { 150 }) });
         let mut ok = false;
         let mut cancel = false;
-        egui::Modal::new(egui::Id::new("formula-editor")).frame(frame).show(ctx, |ui| {
-            ui.set_width(860.0);
-            ui.set_height(620.0);
-            // title
-            let (hr, _) = ui.allocate_exact_size(vec2(860.0, 40.0), Sense::hover());
+        let id = egui::Id::new("formula-editor");
+        let screen = ctx.content_rect();
+        let margin = 8.0;
+        let maximized = s.maximized;
+        let (w, h, pos) = if maximized {
+            (screen.width() - 2.0 * margin, screen.height() - 2.0 * margin, screen.left_top() + vec2(margin, margin))
+        } else {
+            let p = s.pos.unwrap_or_else(|| screen.center() - vec2(860.0 / 2.0, 620.0 / 2.0));
+            let p = pos2(p.x.clamp(screen.left() - 860.0 + 120.0, screen.right() - 120.0),
+                p.y.clamp(screen.top(), (screen.bottom() - 40.0).max(screen.top())));
+            (860.0, 620.0, p)
+        };
+        let area = egui::Area::new(id)
+            .kind(egui::UiKind::Modal)
+            .sense(Sense::hover())
+            .order(egui::Order::Foreground)
+            .interactable(true)
+            .fixed_pos(pos);
+        egui::Modal::new(id).area(area).frame(frame).show(ctx, |ui| {
+            ui.set_width(w);
+            ui.set_height(h);
+            // title: drag to move, double-click (or the button) to maximize
+            let (hr, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
+            let btn_r = egui::Rect::from_min_size(pos2(hr.right() - 42.0, hr.top()), vec2(42.0, 40.0));
+            let drag_r = egui::Rect::from_min_size(hr.left_top(), vec2((w - 42.0).max(0.0), 40.0));
+            let btn = ui.interact(btn_r, id.with("formula-editor-max"), Sense::click());
+            let bar = ui.interact(drag_r, id.with("formula-editor-drag"), Sense::click_and_drag());
+            if btn.clicked() { s.maximized = !s.maximized; }
+            if bar.double_clicked() { s.maximized = !s.maximized; }
+            if bar.dragged() && !s.maximized { s.pos = Some(pos + bar.drag_delta()); }
+            if bar.hovered() || bar.dragged() { ui.ctx().set_cursor_icon(egui::CursorIcon::Grab); }
             ui.painter().hline(hr.x_range(), hr.bottom() - 0.5, egui::Stroke::new(1.0, line()));
             ui.painter().text(pos2(hr.left() + 16.0, hr.center().y), Align2::LEFT_CENTER,
                 l("Indicator formula editor"), prop_s(15.0), fg_strong());
+            if btn.hovered() { ui.painter().rect_filled(btn_r, 0, hl()); }
+            let (c, st) = (btn_r.center(), egui::Stroke::new(1.0, fg()));
+            if maximized {
+                let p = ui.painter();
+                p.rect_stroke(egui::Rect::from_min_size(c + vec2(-5.0, -2.0), vec2(7.0, 7.0)), 0, st, egui::StrokeKind::Inside);
+                p.line_segment([c + vec2(-2.0, -2.0), c + vec2(-2.0, -5.0)], st);
+                p.line_segment([c + vec2(-2.0, -5.0), c + vec2(5.0, -5.0)], st);
+                p.line_segment([c + vec2(5.0, -5.0), c + vec2(5.0, 2.0)], st);
+                p.line_segment([c + vec2(5.0, 2.0), c + vec2(2.0, 2.0)], st);
+            } else {
+                ui.painter().rect_stroke(egui::Rect::from_center_size(c, vec2(10.0, 10.0)), 0, st, egui::StrokeKind::Inside);
+            }
             // name, drawing method, OK / Cancel
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
@@ -377,7 +419,7 @@ pub fn show(ctx: &egui::Context) {
             ui.add_space(2.0);
             let pane_h = (ui.available_height() - 136.0).max(120.0);
             match s.tab {
-                Tab::Params => s.params_page(ui, pane_h),
+                Tab::Params => s.params_page(ui, pane_h, w),
                 Tab::Formula => {
                     let fs = s.fs();
                     ui.horizontal(|ui| {
@@ -401,7 +443,7 @@ pub fn show(ctx: &egui::Context) {
                         // formula's own names black, `{comments}` grey
                         egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.0, line())).corner_radius(4)
                             .inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-                            ui.set_width(828.0);
+                            ui.set_width((w - 32.0).max(200.0));
                             ui.set_height(pane_h - 12.0);
                             // the source scrolls inside the pane: a long pasted formula used to grow the
                             // text edit and push the whole dialog off the screen. A bar that stays
@@ -448,11 +490,11 @@ pub fn show(ctx: &egui::Context) {
                                                 }
                                             });
                                             ui.add(egui::TextEdit::multiline(&mut s.src).code_editor().font(mono(fs))
-                                                .desired_width(760.0).desired_rows(rows).layouter(&mut lay));
+                                                .desired_width((w - 100.0).max(160.0)).desired_rows(rows).layouter(&mut lay));
                                         });
                                     } else {
                                         ui.add(egui::TextEdit::multiline(&mut s.src).code_editor().font(mono(fs))
-                                            .desired_width(800.0).desired_rows(rows).layouter(&mut lay));
+                                            .desired_width((w - 60.0).max(160.0)).desired_rows(rows).layouter(&mut lay));
                                     }
                                 });
                         });
@@ -476,7 +518,7 @@ pub fn show(ctx: &egui::Context) {
                 ui.add_space(16.0);
                 egui::Frame::new().fill(bg()).stroke(egui::Stroke::new(1.0, line())).corner_radius(4)
                     .inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-                    ui.set_width(828.0);
+                    ui.set_width((w - 32.0).max(200.0));
                     egui::ScrollArea::vertical().id_salt("formula-errors").max_height(96.0).auto_shrink([false, true]).show(ui, |ui| {
                         if s.err.is_empty() {
                             ui.label(RichText::new(l("No errors")).font(mono(12.0)).color(dim()));

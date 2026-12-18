@@ -25,6 +25,17 @@ export default function (d: Data): Plot[] {
 }
 "##;
 
+/// Pasted Pine Script is not TypeScript, so the engine answers with an unrelated syntax error
+/// ("Missing initializer in const declaration"). Name the real problem instead.
+const PINE_ERR: &str = "This is Pine Script. Depth's TradingView indicators are TypeScript/JavaScript: port the logic to ta.sma / ta.ema / ta.rsi / ta.stdev over d.close, d.vol, d.cvd, d.buy, d.sell, d.oi, d.funding, then plot(...).";
+
+/// A Pine script by its own markers: the version comment or a top-level indicator / strategy / study.
+fn pine(src: &str) -> bool {
+    src.lines().map(str::trim).any(|l| {
+        l.starts_with("//@version=") || l.starts_with("indicator(") || l.starts_with("strategy(") || l.starts_with("study(")
+    })
+}
+
 #[derive(Default)]
 struct State {
     open: bool,
@@ -236,6 +247,7 @@ impl State {
 
     /// Syntax + module check through the same TypeScript/QuickJS pipeline the chart uses.
     fn compile(&self) -> Result<(String, String), String> {
+        if pine(&self.src) { return Err(l(PINE_ERR).to_string()); }
         let (stem, src) = self.prepared()?;
         crate::script::probe_meta(&stem, &src)?;
         Ok((stem, src))
@@ -401,6 +413,8 @@ pub fn show(ctx: &egui::Context) {
                     egui::ScrollArea::vertical().id_salt("tv-errors").max_height(96.0).auto_shrink([false, true]).show(ui, |ui| {
                         if !s.err.is_empty() {
                             ui.label(RichText::new(&s.err).font(mono(12.0)).color(dn()));
+                        } else if pine(&s.src) {
+                            ui.label(RichText::new(l(PINE_ERR)).font(mono(12.0)).color(dn()));
                         } else if !s.info.is_empty() {
                             ui.label(RichText::new(&s.info).font(mono(12.0)).color(up()));
                         } else {
@@ -467,6 +481,18 @@ mod tests {
         let (_, src) = s.prepared().unwrap();
         let (_, overlay) = crate::script::probe_meta(&stem, &src).unwrap();
         assert!(overlay);
+    }
+
+    #[test]
+    fn a_pasted_pine_script_says_what_is_wrong() {
+        let src = "// This Pine Script code is subject to the Mozilla Public License 2.0\n//@version=6\n\nindicator(\"Delta and CVD\", overlay = false)\n\nconst string G_FLOW = \"Order flow\"\nplot(close)";
+        assert!(pine(src), "a version comment and indicator() are Pine");
+        assert!(pine("//@version=5\nstudy(\"x\")"), "a v5 study is Pine too");
+        assert!(!pine(TEMPLATE), "the TypeScript template is not Pine");
+        let s = State { open: true, name: "Delta and CVD".into(), src: src.into(), ..State::default() };
+        assert_eq!(s.compile().unwrap_err(), l(PINE_ERR).to_string(), "the error names Pine, not a JS line");
+        let s = State { open: true, name: "TV测试".into(), src: TEMPLATE.into(), ..State::default() };
+        assert!(s.compile().is_ok(), "TypeScript still compiles");
     }
 
     #[test]
